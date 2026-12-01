@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Build an as-of prefix table for one main-sample specimen.
+"""Build as-of prefix tables for the main compression-compression set.
 
-The main sample is the internal 5 Hz compression-compression fatigue set.  A
-source row is one AE feature window; the dashboard package records
-``window_s=0.1594`` for specimen 016.  The table below deliberately stores only
-prefix quantities (elapsed time, cycle, window energy, cumulative energy and
-cumulative log energy).  It contains no final life, no total energy and no
+One source row is one AE feature window.  The table stores only prefix
+quantities: elapsed time, cycle, window energy, cumulative energy and
+cumulative log energy.  It contains no final life, no total energy and no
 ``t85``.
+
+The main set uses a 5 Hz load and one AE feature row per 0.1 s.  ``cycle`` is
+a derived coordinate, not an encoder measurement.
+
+Usage:
+    python tools/build_prefix_main.py --gid 016
+    python tools/build_prefix_main.py --all
 """
 from __future__ import annotations
 
@@ -20,8 +25,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 RAW = Path(os.environ.get("MAIN_RAW_ROOT", "E:/main"))
 OUT = ROOT / "prefix"
-WINDOW_S = 0.1594
+WINDOW_S = 0.1
 LOAD_HZ = 5.0  # main README: 5 Hz sine, compression-compression
+
+# 001/002/015 are excluded from the 24-specimen model set.
+MAIN_GIDS = [f"{i:03d}" for i in range(3, 15)] + [f"{i:03d}" for i in range(16, 28)]
 
 
 def _read_energy(path: Path) -> np.ndarray:
@@ -46,11 +54,17 @@ def _read_energy(path: Path) -> np.ndarray:
     return np.asarray(values, dtype=float)
 
 
+def _normalise(gid: str) -> str:
+    value = str(gid).strip()
+    if value.startswith("main-"):
+        value = value[5:]
+    return f"{int(value):03d}"
+
+
 def build(gid: str = "016") -> Path:
-    if gid != "016":
-        raise SystemExit("only main 016 is indexed for the online line")
-    raw_dir = RAW / gid
-    src = raw_dir / f"{gid}声发射.csv"
+    key = _normalise(gid)
+    raw_dir = RAW / key
+    src = raw_dir / f"{key}声发射.csv"
     if not src.exists():
         raise SystemExit(f"missing raw AE CSV: {src}")
     energy = _read_energy(src)
@@ -63,11 +77,12 @@ def build(gid: str = "016") -> Path:
     ce_log = np.cumsum(np.log1p(energy))
 
     OUT.mkdir(parents=True, exist_ok=True)
-    out = OUT / "main-016.npz"
+    out = OUT / f"main-{key}.npz"
     np.savez_compressed(
         out,
-        gid=np.asarray("main-016"),
+        gid=np.asarray(f"main-{key}"),
         dataset=np.asarray("main"),
+        resolution=np.asarray("window-0.1s"),
         t_s=t_s,
         cycle=cycle,
         frame_energy=energy,
@@ -84,14 +99,35 @@ def build(gid: str = "016") -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gid", default="016")
+    ap.add_argument("--all", action="store_true")
     args = ap.parse_args()
-    path = build(args.gid)
-    z = np.load(path, allow_pickle=True)
-    print(f"wrote {path}")
-    print(
-        f"  windows={len(z['cycle'])} first_cycle={z['cycle'][0]:.1f} "
-        f"last_cycle={z['cycle'][-1]:.1f} last_s={z['t_s'][-1]:.1f}"
-    )
+
+    if not args.all:
+        path = build(args.gid)
+        z = np.load(path, allow_pickle=True)
+        print(f"wrote {path}")
+        print(
+            f"  windows={len(z['cycle'])} first_cycle={z['cycle'][0]:.1f} "
+            f"last_cycle={z['cycle'][-1]:.1f} last_s={z['t_s'][-1]:.1f}"
+        )
+        return 0
+
+    built: list[str] = []
+    skipped: list[str] = []
+    for gid in MAIN_GIDS:
+        try:
+            build(gid)
+        except SystemExit as exc:
+            skipped.append(f"{gid}: {exc}")
+            print(f"SKIP {gid}: {exc}")
+        else:
+            built.append(gid)
+            print(f"OK   {gid}")
+    print(f"built={len(built)} skipped={len(skipped)}")
+    if skipped:
+        print("skipped detail:")
+        for item in skipped:
+            print(f"  {item}")
     return 0
 
 

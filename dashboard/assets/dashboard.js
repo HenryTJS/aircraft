@@ -1426,12 +1426,15 @@
   window.SHM_CURRENT = function () {
     if (!S.data || !S.data.t) return null;
     var f = Math.max(0, Math.min((S.data.nfr || 1) - 1, Math.floor(S.frame)));
-    var cyc = S.data.cyc ? S.data.cyc[f] : S.data.t[f];
+    var isMain = !!(S.ds && S.ds.id === 'main');
+    // main 包的时间轴是秒，在线前缀的 cycle 是 5 Hz 载荷换算值。
+    var cyc = S.data.cyc ? S.data.cyc[f] : (isMain ? S.data.t[f] * 5 : S.data.t[f]);
     return {
       gid: S.gid,
       frame: f,
       cycle: Number(cyc),
-      t: Number(S.data.t[f])
+      t: Number(S.data.t[f]),
+      cycle_is_derived: isMain
     };
   };
 

@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -61,7 +61,7 @@ _load_dotenv(ROOT / ".env")
 
 import tools.build_claim_graph as claim_graph  # noqa: E402
 from validate import validate_graph  # noqa: E402
-from web import asof, datasets, planner  # noqa: E402
+from web import asof, datasets, planner, session as sessions  # noqa: E402
 
 DASHBOARD = ROOT / "dashboard"
 WEB = Path(__file__).resolve().parent
@@ -99,6 +99,31 @@ class AskBody(BaseModel):
     gid: str | None = Field(default=None, min_length=1)
     t: float | None = Field(default=None, ge=0.0, le=1.0)
     question: str | None = Field(default=None, max_length=500)
+
+
+class SessionCreate(BaseModel):
+    gid: str = Field(default="L1-13", min_length=1, max_length=32)
+
+
+class PztFrame(BaseModel):
+    cycle: float = Field(ge=0.0)
+    D: float = Field(ge=0.0, le=1.0)
+    tof_drift_us: float = 0.0
+
+
+class FrameIn(BaseModel):
+    cycle: float = Field(ge=0.0)
+    hits: float = Field(ge=0.0)
+    energy: float | None = Field(default=None, ge=0.0)
+    pzt: PztFrame | None = None
+
+
+class FramesBody(BaseModel):
+    frames: list[FrameIn] = Field(min_length=1, max_length=5000)
+
+
+class SessionAsk(BaseModel):
+    question: str = Field(default="", max_length=500)
 
 
 app = FastAPI(
@@ -434,10 +459,11 @@ def asof_get(
     gid: str = Query(default="L1-13"),
     cycle: float | None = Query(default=None, ge=0.0),
     at_s: float | None = Query(default=None, ge=0.0),
+    life: bool = Query(default=False),
 ) -> dict:
     """Return only prefix state up to the requested cycle or elapsed second."""
     try:
-        return asof.state(gid, cycle=cycle, at_s=at_s)
+        return asof.state(gid, cycle=cycle, at_s=at_s, with_life=life)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"unsupported gid: {gid}")
     except FileNotFoundError:
@@ -446,12 +472,100 @@ def asof_get(
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@app.get("/data/index.js")
-def empty_legacy_index() -> Response:
-    """The main-sample index was never generated; keep the console clean.
+def _session_or_404(session_id: str) -> sessions.Session:
+    try:
+        return sessions.get(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"unknown session: {session_id}")
 
-    C1-C4 indexes are loaded independently, so L1-06 still works.
+
+@app.post("/api/sessions", status_code=201)
+def create_session(body: SessionCreate) -> dict:
+    try:
+        s = sessions.create(body.gid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"session": s.session_id, "gid": s.gid, "state": s.snapshot()}
+
+
+@app.get("/api/sessions/{session_id}")
+def get_session(session_id: str) -> dict:
+    return _session_or_404(session_id).snapshot()
+
+
+@app.post("/api/sessions/{session_id}/frames")
+def ingest_frames(session_id: str, body: FramesBody) -> dict:
+    s = _session_or_404(session_id)
+    try:
+        return s.ingest([f.model_dump() for f in body.frames])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.post("/api/sessions/{session_id}/pause")
+def pause_session(session_id: str) -> dict:
+    return _session_or_404(session_id).set_paused(True)
+
+
+@app.post("/api/sessions/{session_id}/resume")
+def resume_session(session_id: str) -> dict:
+    return _session_or_404(session_id).set_paused(False)
+
+
+@app.post("/api/sessions/{session_id}/reset")
+def reset_session(session_id: str) -> dict:
+    return _session_or_404(session_id).reset()
+
+
+@app.post("/api/sessions/{session_id}/ask")
+def ask_session(session_id: str, body: SessionAsk) -> dict:
+    s = _session_or_404(session_id)
+    return sessions.answer(s, body.question)
+
+
+@app.get("/api/sessions/{session_id}/events")
+def session_events(session_id: str) -> StreamingResponse:
+    s = _session_or_404(session_id)
+
+    def gen():
+        import queue
+
+        q = s.subscribe()
+        yield "retry: 3000\n\n"
+        yield "event: state\ndata: " + json.dumps(
+            s.snapshot(), ensure_ascii=False
+        ) + "\n\n"
+        try:
+            while True:
+                try:
+                    ev = q.get(timeout=15.0)
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                yield (
+                    "event: " + str(ev.get("type", "message")) + "\n"
+                    + "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+                )
+        finally:
+            s.unsubscribe(q)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/data/index.js")
+def dashboard_index() -> Response:
+    """Serve the generated main-sample index when present.
+
+    A clean checkout has no dashboard/data/index.js. Do not shadow it with an
+    empty response once the generator has written the real file.
     """
+    path = DASHBOARD / "data" / "index.js"
+    if path.exists():
+        return FileResponse(path, media_type="application/javascript")
     return Response(
         "window.SHM_INDEX=window.SHM_INDEX||[];\n",
         media_type="application/javascript",

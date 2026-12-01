@@ -258,7 +258,7 @@
     var b = obj.boundary || {};
     status("在线前缀 · 截至 cycle " + Number(s.cycle || 0).toLocaleString(), "ok");
 
-    var html = '<div class="cp-answer-text">只读取查询时刻之前的帧；不返回 t85，也不使用全寿命总 hits。</div>';
+    var html = '<div class="cp-answer-text">只读取查询时刻之前的帧；不返回 t85，也不使用全寿命总量。</div>';
     html += '<div class="cp-card"><b>当前时刻</b> ' +
       '<span class="cp-value">' + Number(s.cycle || 0).toLocaleString() + " cycle</span>" +
       '<div class="cp-meta">' + esc(a.elapsed_h == null ? "n/a" : a.elapsed_h + " h") +
@@ -282,8 +282,23 @@
         (p.tof_drift_us == null ? "" : " · ΔTOF " + Number(p.tof_drift_us).toFixed(2) + " µs") +
         "</div></div>";
     }
+    if (obj.life) {
+      var lf = obj.life;
+      var val = lf.life_pct == null ? "预热中" :
+        Number(lf.life_pct).toFixed(2) + "%";
+      var band = (lf.bayes_p05 == null || lf.bayes_p95 == null) ? "n/a" :
+        Number(lf.bayes_p05).toFixed(1) + "–" + Number(lf.bayes_p95).toFixed(1) + "%";
+      html += '<div class="cp-card"><b>寿命分数估计</b> ' +
+        '<span class="cp-value">' + val + "</span>" +
+        '<div class="cp-meta">90% 区间 ' + band + " · " +
+        esc((lf.status || []).join("；")) + " · 不是 RUL</div></div>";
+    }
     html += '<div class="cp-card"><b>边界</b><div class="cp-meta">' +
-      esc(b.reason || "prefix only") + "</div></div>";
+      esc(b.reason || "prefix only") +
+      (b.beyond_prefix ? "<br>查询时刻已超过前缀末端 " +
+        Number(b.prefix_end_cycle || 0).toLocaleString() + " cycle / " +
+        Number(b.prefix_end_s || 0).toFixed(1) + " s，返回的是末端状态" : "") +
+      "</div></div>";
     el("shm-copilot-answer").innerHTML = html;
   }
 
@@ -293,15 +308,12 @@
       status("当前看板尚未加载试件", "error");
       return;
     }
-    if (ctx.gid !== "L1-13" && ctx.gid !== "016" && ctx.gid !== "main-016") {
-      status("当前只有 L1-13 与 main-016 建了在线前缀，其他试件仍是离线回放", "error");
-      return;
-    }
     var btn = el("shm-asof");
     if (btn) btn.disabled = true;
     status("读取当前前缀…", "");
+    var life = (ctx.gid === "016" || ctx.gid === "main-016") ? "&life=1" : "";
     fetch("/api/asof?gid=" + encodeURIComponent(ctx.gid) +
-          "&cycle=" + encodeURIComponent(ctx.cycle))
+          "&cycle=" + encodeURIComponent(ctx.cycle) + life)
       .then(function (r) {
         return r.json().then(function (obj) { return { ok: r.ok, obj: obj }; });
       }).then(function (res) {

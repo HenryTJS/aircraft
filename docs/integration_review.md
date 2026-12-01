@@ -120,8 +120,9 @@ L1-36 的差异来自 43 帧 vs canonical 42 帧的边界取法。看板仍显�
 - `tests.test_skill_claims`：9/9
 - `web.tests.test_planner`：34/34
 - `web.tests.test_api`：28/28
-- `web.tests.test_asof`：7/7
-- 合计 88/88 通过；2026-11-27 全量 197.688 s。
+- `web.tests.test_asof`：20/20（含 C3/C4 15 组 1 s 注册、API 断言与未来不变性）
+- `web.tests.test_session`：6/6（append-only 在线会话）
+- 合计 107/107 通过；core 28.095 s，web 197.843 s；as-of 套件 20/20。
 
 浏览器点击验证：
 
@@ -131,11 +132,25 @@ L1-36 的差异来自 43 帧 vs canonical 42 帧的边界取法。看板仍显�
 - L1-03 conflict：`部分签发 · 0 failed / 21 checks`，5 条 claim，答案明确“不能给出四个可比的 t85”。
 - direct-ask：从 L1-06 页面输入 L1-13 workflow 问题，自动切 gid，`已核验通过 · 0 failed / 20 checks`；再输入“在 80% 时”问题，时间门拒答，无 graph。
 
-### 2.10 L1-13 / main-016 as-of 前缀
+### 2.10 29 L1 + 24 main as-of 前缀
 
-`/api/asof` 不读全寿命 `t85`，只读 `prefix/L1-13.npz` 或 `prefix/main-016.npz` 中查询 cycle 之前的帧。响应显式写 `boundary.t85_available=false`、`contains_future=false`，不返回 `n_f` 或全寿命总 hits。L1-13 的 `PZT` 取最近一个不晚于查询 cycle 的状态，`age_cycles` 明确标注落后量；main-016 返回 `frame_energy`、`cum_energy`、`ce_log`，这是记录进度，不是损伤度或 RUL。
+`/api/asof` 不读全寿命 `t85`，只读 `prefix/*.npz` 中查询 cycle 之前的行。当前 53 组：L1 C3/C4 15 组真 1 s、C1 5 组块级、C2 9 组 500-cycle 块级、main 24 组 0.1 s/行（AE 记录段只到 3144.1 s）。响应显式写 `boundary.t85_available=false`、`contains_future=false`，不返回 `n_f` 或全寿命总 hits/总能量；`resolution`、`source`、`cycle_quality` 随响应返回，避免把块级说成逐帧。
 
-`test_future_invariance` 把 L1-13 prefix 截到 100000 再查同一 cycle，`state`、`pzt`、`asof` 与完整 prefix 完全一致；`test_main_future_invariance` 对 main-016 做同样检查。浏览器端从 L1-13 看板点“当前时刻状态”，实测返回约 `230,388 cycle`、`9,247,312` 累计 hits、PZT `D=0.036`、`ΔTOF=2.00 µs`，无 `t85`。main-016 目前通过 API 查询，尚未接主样本看板。这两条仍是单条轨迹，不是全量在线监测。
+C3/C4 15 组由 `tools/build_prefix_1s.py --all` 从 raw `.DTA` 的 1 s 事件表和 raw FBG 重建。cycle 用 `cases/l1.json` 的名义频率，不用本场 `n_f`；`n_f` 只做末端质检。L1-06/13/14/22/24 用 1.126/1.0 Hz，C4 用 1.9 Hz。末端偏差 ≤5% 标 `nominal`；5–15% 标 `nominal-low`（L1-31/36）；>15% 标 `nominal-unverified`（L1-30/34）。L1-30/34 是短试验，cycle 不可当精确载荷循环。全部 15 组的 hit 轴都是真 1 s。
+
+53/53 组通过 API 中点查询；53/53 组把前缀截到中点后，同一 cycle 的 `state`、`pzt`、`asof` 与完整文件完全一致。前端“当前时刻状态”按钮已对全部已注册 gid 放开，`life=1` 仍只对 main-016 自动追加。`web.tests.test_asof` 覆盖 L1-13、L1-49、L1-03、main-003、main-016 和未知 gid。L1-13 的 PZT 取最近一个不晚于查询 cycle 的状态，`age_cycles` 明确标注落后量；main-016 返回 `frame_energy`、`cum_energy`、`ce_log`，这是记录进度，不是损伤度或 RUL。main-016 已接主样本看板，`?ds=main&gid=016&assistant=1` 点“当前时刻状态”即可走 `/api/asof`；看板主指标 `D` 是 CDIO 融合预测，在线卡是纯 Bayes 寿命分数，两个数不是同一个估计器，必须分开读。53 组都是按 cycle 的快照，不是 append/增量/SSE 流式接入。
+
+main-016 另有一条纯 Bayes 在线寿命分数：`life=1` 时从 `ce_log` 做容量反解，容量先验剔除 016、用剩余 23 组重建，避免自泄漏。cycle 10000（2000 s）给 `life_pct=51.94`、90% 区间 `30.09–80.88`；cycle 12000（2400 s）给 `60.43`、区间 `35.86–89.87`；末帧 15720.5（3144.1 s）给 `71.83`、区间 `45.58–96.19`。这是寿命分数估计，不是 RUL；只对 main-016 开放，L1-13 请求 `life=1` 返回 400。
+
+### 2.11 L1-13 append-only 在线会话
+
+`web/session.py` 维护进程内会话，客户端按 cycle 严格递增批量提交 1 s 帧，服务端只更新确定性状态：当前 cycle、累计 hits、本帧 hits、hit rate、最近 PZT 状态及 age。`/api/sessions/{id}/frames` 整批校验后一次写入，乱序或非法帧返回 409 且不改变会话；`pause/resume/reset` 只改会话状态，不重算历史。
+
+SSE 只推 `state`、`data_gap`、`pzt_update`、`rate_spike`，不推全寿命阈值事件。`/api/sessions/{id}/ask` 不走 LLM，只回答当前状态；问 t85、t50、剩余寿命时仍返回当前状态并明确这些值不可得，不是整题拒答。
+
+边界：仅在内存、单进程、无鉴权、无持久化；只支持 L1-13；客户端必须自己切帧；服务端不解析 `.DTA`；前端尚未接会话按钮/SSE。`/api/ask`、`/api/asof`、`/api/sessions/*` 分别对应离线 claim、快照查询、append-only 会话，三者不能混用。
+
+C3/C4 15 组都有真 1 s 前缀 `prefix/<gid>_1s.npz`：从 raw `.DTA` 的 1 s 稀疏事件表展开成稠密网格，无事件秒填 0，不做插值；cycle 用 raw FBG 的因果保持和 60 s 分箱 AE 静默守卫重建。频率取 `cases/l1.json` 的 `load_frequency_hz`，不再用全寿命 `n_f` 反解；`n_f` 只做末端校验。L1-13 末 cycle 242,529.14，偏差 -0.19%；L1-30/34 因短试验标 `nominal-unverified`，L1-31/36 标 `nominal-low`。`/api/asof` 优先读 1 s 文件，响应 `resolution="frame-1s"`、`cycle_source`、`f_hz_source`、`cycle_quality`，仍不返回 `t85`。C1/C2 仍是块级；不能把 15 组的 1 s 结果外推成 C1/C2 也已逐帧。
 
 ## 3. 未证实与边界
 
@@ -162,12 +177,14 @@ L1-36 的差异来自 43 帧 vs canonical 42 帧的边界取法。看板仍显�
 18. **PZT 面板的健康行是补出来的**。L1 数据包的 `chans` 只有 AE/FBG/HI 三行，`buildChanTable()` 在数据包路径额外追加 PZT 行；主样本路径仍走静态 `CHAN_HTML0`。如果以后数据包 `chans` 自带 PZT，会出现重复行，需要去重。
 19. **助手减解释后仍不是纯大屏**。默认不打开助手，claim 卡只显示 ID、值、状态、允许上限；证据/工具链折叠；`语义编译` 行已从主面板移除。但回答正文仍保留“数值只做一致性检查”等必要解释，这是审计入口，不是装饰。浏览器 CDP 实测 L1-13 workflow：`已核验通过 · 0 failed / 20 checks`，7 张 claim 卡，未出现“语义编译”字样；只做了 headless Edge，无多浏览器稳定性测试。
 
-20. **as-of 只覆盖 L1-13 与 main-016**。L1-13 prefix 由 `_l1cyc`/`_l1ae_frames`/`pzt_crosslab.csv` 生成；main-016 prefix 由 `016声发射.csv` 的 `SpectralEnergy` 生成；其它 L1 组、main 其余组、L2、F-MOC 没有前缀索引。它不是全量在线监测。
-21. **as-of 不是 RUL**。L1-13 返回当前 cycle、累计 hits、hit rate 和最近 PZT 状态；main-016 返回当前 cycle、窗能量、累积能量和 CElog，不返回 `t85`、剩余寿命或失效概率。看板上的曲线仍是回顾性展示，不能因为查询了当前 cycle 就当成在线预测。
+20. **as-of 覆盖 53 组，但分辨率不同**。L1 C3/C4 15 组已有稠密 1 s 帧，其中 L1-30/34 的 cycle 标 `nominal-unverified`、L1-31/36 标 `nominal-low`；C1 5 组块级、C2 9 组 500-cycle 块级、main 24 组 0.1 s/行（AE 记录段只到 3144.1 s）；L2、F-MOC 没有前缀。C2 的 `t_s=cycle/2` 依赖 2 Hz 载荷假设，不能写成逐帧在线；前端仍是回放定时器，`/api/asof` 是快照查询，不是 append/SSE。
+21. **as-of 不是 RUL**。L1 返回当前 cycle、累计 hits 或累计能量；main-016 返回当前 cycle、窗能量、累积能量和 CElog，不返回 `t85`、剩余寿命或失效概率。看板上的曲线仍是回顾性展示，不能因为查询了当前 cycle 就当成在线预测。
 22. **as-of 的前缀末帧可能略早于看板当前帧**。看板数据包与 `_l1cyc` 缓存来自不同导出批次；`searchsorted` 取不晚于查询时刻的最后一帧，宁可少算，不使用未来帧。这个差异已写进 `docs/asof_prefix.md`。
+23. **main-016 的寿命分数仍偏低且不是 RUL**。它只用 `SpectralEnergy` 的 `ce_log`，容量先验为 23 组留一；末帧点估计 71.83%，区间 45.58–96.19%，真值 100%。应读区间上界和趋势，不能把 71.83 当剩余寿命或剩余百分比。`Peak`、应变、5 路 FBG 未进入这条估计。
+24. **查询超过前缀末端会标 `beyond_prefix`**。main-016 的 AE 记录段只到 3144.1 s，查询更晚的 cycle 会返回末端状态并标 `beyond_prefix=true`，同时给出 `prefix_end_cycle` 与 `prefix_end_s`；不能把末端状态当查询时刻的在线结果。016、017、018、019、020、022 的应变/光纤文件做过对齐修复，长度被拉到与 AE 记录段一致；三者名义采样率都是 0.1 s，但长度不同，不能反推 AE 间隔或用修复后的 `ae_time_s`。
 
 ## 结论
 
 接入在“工具数值 → claim/evidence → validator → planner/API/前端”这条链上是通的，F-MOC `spec2` 返回 `partial`，C001 可签、C002 只标边界；C1 冲突 case 已把“四个模态不可比”落成 5 条 claim 和 21 项 validator 检查；L1-13 的最小两步 workflow 已把 AE t85、PZT t85 和派生 `t85_gap_pp` 放进同一张图，validator 从两条 evidence 重算差值；direct-ask 已能从问题解析 gid/t 并自动切换看板，同时不猜未知试件。
 
-29 个 L1 gid 已注册并逐个跑过 claim/validator/API，`/api/ask` 不再手写白名单；短试验的 60/30 s 帧例外已写进 `skills/metric` 和文档。L1-13 的 as-of 前缀切片已证明“只读查询时刻之前”，但仍是单条、不是全量在线监测。这些都不是“物理正确性验收”：DFOS 的 coverage 补值、PZT 的步进口径、F-MOC 的 test_end 下界、同源重跑和 LLM 语义质量都仍是明确边界；workflow 只覆盖固定 AE+PZT 两步，不能外推成任意编排。下一轮应做 P4 demo 和 main 在线材料线，而不是继续堆单工具 gid。
+29 个 L1 gid 已注册并逐个跑过 claim/validator/API，`/api/ask` 不再手写白名单；短试验的 60/30 s 帧例外已写进 `skills/metric` 和文档。53 组 as-of 前缀已证明“只读查询时刻之前”，但 C1/C2 是块级、C2 是 500-cycle 分辨率，仍不是逐帧在线监测。这些都不是“物理正确性验收”：DFOS 的 coverage 补值、PZT 的步进口径、F-MOC 的 test_end 下界、同源重跑和 LLM 语义质量都仍是明确边界；workflow 只覆盖固定 AE+PZT 两步，不能外推成任意编排。main 在线材料线已接主样本看板；看板融合进度与纯 Bayes 寿命分数同屏但不同估计器，必须标明。下一步应先做 as-of/SSE 流式接入或真实在线会话，不做演示包装。

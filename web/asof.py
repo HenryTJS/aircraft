@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
-"""As-of prefix lookup for L1-13 and main-016.
+"""As-of prefix lookup for every registered L1 / main specimen.
 
-The prefix file is a frame table.  This module deliberately returns only
-values at or before the requested cycle/time.  It has no ``t85`` field and
+The prefix file is a frame or block table.  This module deliberately returns
+only values at or before the requested cycle/time.  It has no ``t85`` field and
 does not expose the test's final hit total or total energy, so a successful
 call cannot leak the end of the experiment through the response.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -15,31 +16,38 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / "prefix"
 
-# Public aliases.  The main dashboard calls the specimen "016"; the canonical
-# online id is "main-016".
-_ALIASES = {
-    "L1-13": "L1-13",
-    "016": "main-016",
-    "main-016": "main-016",
-}
-SUPPORTED = frozenset(_ALIASES.values())
+# Discover prefix files at import time.  The main dashboard calls the specimen
+# "016"; the canonical online id is "main-016".  L1 ids are case-insensitive.
+# A `_1s` file is a higher-resolution alternative, not a separate specimen.
+_PREFIX_FILES: dict[str, Path] = {}
+for _p in sorted(PREFIX.glob("*.npz")):
+    _stem = _p.stem
+    if _stem.endswith("_1s"):
+        _PREFIX_FILES[_stem[:-3]] = _p
+    else:
+        _PREFIX_FILES.setdefault(_stem, _p)
+SUPPORTED = frozenset(_PREFIX_FILES)
 
 _cache: dict[str, dict[str, np.ndarray]] = {}
 
 
 def _canonical(gid: str) -> str:
-    canonical = _ALIASES.get(str(gid))
-    if canonical is None:
+    value = str(gid).strip()
+    if re.fullmatch(r"\d{1,3}", value):
+        value = f"main-{int(value):03d}"
+    if value.lower().startswith("l1-"):
+        value = value.upper()
+    if value not in _PREFIX_FILES:
         raise KeyError(gid)
-    return canonical
+    return value
 
 
 def _load(gid: str) -> dict[str, np.ndarray]:
     canonical = _canonical(gid)
     if canonical not in _cache:
-        path = PREFIX / f"{canonical}.npz"
-        if not path.exists():
-            raise FileNotFoundError(path)
+        path = _PREFIX_FILES.get(canonical)
+        if path is None or not path.exists():
+            raise FileNotFoundError(canonical)
         z = np.load(path, allow_pickle=True)
         _cache[canonical] = {k: np.asarray(z[k]) for k in z.files}
     return _cache[canonical]
@@ -52,6 +60,7 @@ def state_from_prefix(prefix: dict, cycle: float | None = None,
     ts = np.asarray(prefix["t_s"], dtype=float)
     if cycle is None and at_s is None:
         raise ValueError("need cycle or at_s")
+    requested = float(cycle) if cycle is not None else float(at_s)
     if cycle is None:
         idx = int(np.searchsorted(ts, float(at_s), side="right") - 1)
     else:
@@ -98,6 +107,15 @@ def state_from_prefix(prefix: dict, cycle: float | None = None,
         "status": "ok",
         "gid": str(prefix.get("gid", "")),
         "dataset": str(prefix.get("dataset", "")),
+        "resolution": str(prefix.get("resolution", "frame")),
+        "source": str(prefix.get("source", "")),
+        "cycle_source": str(prefix.get("cycle_source", "legacy; source unknown")),
+        "f_hz_source": str(prefix.get("f_hz_source", "legacy; source unknown")),
+        "f_nominal_hz": (
+            float(prefix["f_nominal_hz"]) if "f_nominal_hz" in prefix else None
+        ),
+        "cycle_quality": str(prefix.get("cycle_quality", "legacy")),
+        "cycle_note": str(prefix.get("cycle_note", "cycle source is not validated")),
         "asof": {
             "elapsed_s": float(ts[idx]),
             "elapsed_h": float(ts[idx] / 3600.0),
@@ -109,10 +127,27 @@ def state_from_prefix(prefix: dict, cycle: float | None = None,
             "axis": "cycle",
             "t85_available": False,
             "contains_future": False,
+            "requested_cycle": requested,
+            "prefix_end_cycle": float(cycles[-1]),
+            "prefix_end_s": float(ts[-1]),
+            "beyond_prefix": bool(
+                (cycle is not None and requested > float(cycles[-1]) + 1e-9)
+                or (cycle is None and requested > float(ts[-1]) + 1e-9)
+            ),
             "reason": reason,
         },
     }
 
 
-def state(gid: str, cycle: float | None = None, at_s: float | None = None) -> dict:
-    return state_from_prefix(_load(gid), cycle=cycle, at_s=at_s)
+def state(gid: str, cycle: float | None = None, at_s: float | None = None,
+          with_life: bool = False) -> dict:
+    canonical = _canonical(gid)
+    prefix = _load(canonical)
+    result = state_from_prefix(prefix, cycle=cycle, at_s=at_s)
+    if with_life:
+        if canonical != "main-016":
+            raise ValueError("life is only available for main-016")
+        from web.main_online import life_from_prefix
+
+        result["life"] = life_from_prefix(prefix, result["state"]["cycle"])
+    return result
