@@ -114,6 +114,8 @@
 }
 
 .cp-body { padding: 12px 14px 14px; }
+.cp-two { display: flex; gap: 8px; margin-top: 8px; }
+.cp-two > button { flex: 1; margin-top: 0; }
 .cp-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .cp-row label { color: var(--cp-dim); font-size: 11px; letter-spacing: .06em; }
 #shm-copilot-t { color: var(--cp-green); font-size: 16px; font-variant-numeric: tabular-nums; }
@@ -151,13 +153,13 @@
   font-size: 12px; letter-spacing: .04em;
 }
 #shm-copilot-ask:disabled { opacity: .55; cursor: wait; }
-#shm-asof {
+#shm-asof, #shm-raw-source {
   width: 100%; margin-top: 7px; padding: 7px;
   border: 1px solid #2a5160; background: #0b1c26; color: #9fd8c7;
   border-radius: 6px; font-size: 11px; cursor: pointer;
 }
-#shm-asof:hover { border-color: #36a184; }
-#shm-asof:disabled { opacity: .55; cursor: wait; }
+#shm-asof:hover, #shm-raw-source:hover { border-color: #36a184; }
+#shm-asof:disabled, #shm-raw-source:disabled { opacity: .55; cursor: wait; }
 
 #shm-copilot-status {
   margin-top: 10px; padding: 8px 9px; border: 1px solid var(--cp-line);
@@ -201,3 +203,15 @@
   margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--cp-line);
   color: #536b79; font-size: 9px; line-height: 1.5;
 }
+
+#shm-home{position:fixed;inset:0;z-index:10001;display:flex;align-items:center;justify-content:center;background:rgba(3,10,16,.78);backdrop-filter:blur(6px);padding:20px}
+#shm-home .home-card{width:min(560px,calc(100vw - 32px));border:1px solid #1d5a6a;border-radius:18px;background:linear-gradient(160deg,#071820,#0a222b);box-shadow:0 24px 80px rgba(0,0,0,.55);padding:28px;color:#d9f6ff;font-family:inherit}
+#shm-home .home-kicker{font-size:11px;letter-spacing:.18em;color:#49d3b4;margin-bottom:8px}
+#shm-home h1{font-size:24px;line-height:1.25;margin:0 0 10px;color:#ecffff}
+#shm-home p{margin:0 0 20px;color:#9fc7cf;font-size:13px;line-height:1.6}
+#shm-home .home-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
+#shm-home label{font-size:12px;color:#8fb8c1;display:flex;flex-direction:column;gap:7px}
+#shm-home select{background:#0a2029;border:1px solid #236276;border-radius:9px;color:#d9f6ff;padding:10px;font-size:13px}
+#shm-home button{width:100%;border:0;border-radius:9px;background:#18b894;color:#03110d;font-weight:700;padding:12px;font-size:14px;cursor:pointer;margin-top:8px}
+#shm-home .home-skip{background:#102f3a;color:#9fc7cf;font-weight:500}
+#shm-home .home-foot{margin-top:16px;font-size:11px;color:#6e969f;line-height:1.5}

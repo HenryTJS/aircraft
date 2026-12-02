@@ -3,10 +3,17 @@
 
   var GID = "L1-06";
   var DS = "c3";
+  var RAW_GIDS = ["L1-06", "L1-13", "L1-14", "L1-22", "L1-24",
+    "L1-25", "L1-27", "L1-29", "L1-30", "L1-31",
+    "L1-34", "L1-35", "L1-36", "L1-41", "L1-44",
+    "003", "004", "005", "006", "007", "008", "009", "010",
+    "011", "012", "013", "014", "016", "017", "018", "019",
+    "020", "021", "022", "023", "024", "025", "026", "027"];
   var state = { t: 0.95, open: false, busy: false, q: "" };
   var sessionState = {
     id: null, gid: null, busy: false, lastAt: 0, disabled: false, promise: null
   };
+  var rawState = { id: null, gid: null, busy: false };
 
   function datasetFor(gid) {
     var c1 = ["L1-03", "L1-04", "L1-05", "L1-09", "L1-23"];
@@ -353,25 +360,41 @@
   function renderAsof(obj) {
     var s = obj.state || {};
     var a = obj.asof || {};
-    var p = obj.pzt || {};
+    var p = obj.pzt || s.pzt || {};
     var b = obj.boundary || {};
-    status("在线前缀 · 截至 cycle " + Number(s.cycle || 0).toLocaleString(), "ok");
+    var kind = obj.kind || ((s.cum_energy != null || a.cum_energy != null) ? "energy" : "hits");
+    var cur = s.cycle != null ? s.cycle : a.cycle;
+    var cum = kind === "energy"
+      ? (s.cum_energy != null ? s.cum_energy : a.cum_energy)
+      : (s.cum_hits != null ? s.cum_hits : a.cum_hits);
+    var isRaw = obj.resolution === "frame-1s-raw" ||
+      obj.resolution === "window-0.1s-raw" ||
+      b.axis === "time-approx-cycle";
+    status((isRaw ? "raw 增量" : "在线前缀") +
+      " · 截至 cycle " + Number(cur || 0).toLocaleString(), "ok");
 
     var html = '<div class="cp-answer-text">只读取查询时刻之前的帧；不返回 t85，也不使用全寿命总量。</div>';
     html += '<div class="cp-card"><b>当前时刻</b> ' +
-      '<span class="cp-value">' + Number(s.cycle || 0).toLocaleString() + " cycle</span>" +
+      '<span class="cp-value">' + Number(cur || 0).toLocaleString() + " cycle</span>" +
       '<div class="cp-meta">' + esc(a.elapsed_h == null ? "n/a" : a.elapsed_h + " h") +
-      " · frame " + esc(s.frame_index == null ? "n/a" : s.frame_index) + "</div></div>";
-    if (s.cum_hits != null) {
+      " · frame " + esc(s.frame_index != null ? s.frame_index :
+        (a.n_frames == null ? "n/a" : a.n_frames)) + "</div></div>";
+    if (kind === "energy") {
+      html += '<div class="cp-card"><b>累计能量</b> ' +
+        '<span class="cp-value">' + Number(cum || 0).toLocaleString() + "</span>" +
+        '<div class="cp-meta">本窗 ' + Number(
+          s.last_energy != null ? s.last_energy : (s.frame_energy || 0)
+        ).toFixed(1) +
+        " · CElog " + Number(
+          s.last_ce_log != null ? s.last_ce_log : (s.ce_log || 0)
+        ).toFixed(1) + "</div></div>";
+    } else if (cum != null) {
       html += '<div class="cp-card"><b>累计事件</b> ' +
-        '<span class="cp-value">' + Number(s.cum_hits || 0).toLocaleString() + "</span>" +
-        '<div class="cp-meta">本帧 ' + Number(s.frame_hits || 0).toLocaleString() +
+        '<span class="cp-value">' + Number(cum || 0).toLocaleString() + "</span>" +
+        '<div class="cp-meta">本帧 ' + Number(
+          s.frame_hits != null ? s.frame_hits : (s.last_hits || 0)
+        ).toLocaleString() +
         " · " + esc(s.hit_rate_h == null ? "n/a" : Number(s.hit_rate_h).toFixed(1)) + " /h</div></div>";
-    } else if (s.cum_energy != null) {
-      html += '<div class="cp-card"><b>累积能量</b> ' +
-        '<span class="cp-value">' + Number(s.cum_energy || 0).toLocaleString() + "</span>" +
-        '<div class="cp-meta">本窗 ' + Number(s.frame_energy || 0).toFixed(1) +
-        " · CElog " + Number(s.ce_log || 0).toFixed(1) + "</div></div>";
     }
     if (p.cycle != null) {
       html += '<div class="cp-card"><b>PZT 最近状态</b> ' +
@@ -428,12 +451,69 @@
       });
   }
 
+  function rawAsk() {
+    var ctx = window.SHM_CURRENT ? window.SHM_CURRENT() : null;
+    if (!ctx) {
+      status("当前看板尚未加载试件", "error");
+      return;
+    }
+    if (RAW_GIDS.indexOf(ctx.gid) < 0) {
+      status("raw 增量只支持 L1 C3/C4 与 main 24 组", "error");
+      return;
+    }
+    var btn = el("shm-raw-source");
+    if (btn) btn.disabled = true;
+    status("读取 raw 增量…", "");
+
+    function pull() {
+      if (!rawState.id || rawState.gid !== ctx.gid) {
+        return fetch("/api/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gid: ctx.gid, source: "raw" })
+        }).then(function (r) {
+          return r.json().then(function (obj) { return { ok: r.ok, obj: obj }; });
+        }).then(function (res) {
+          if (!res.ok) throw new Error(res.obj.detail || res.obj.message || "raw session failed");
+          rawState.id = res.obj.session;
+          rawState.gid = ctx.gid;
+          sessionBadge("raw 会话 · " + ctx.gid, "ok");
+          return pull();
+        });
+      }
+      return fetch("/api/sessions/" + encodeURIComponent(rawState.id) + "/source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ frames: 600 })
+      }).then(function (r) {
+        return r.json().then(function (obj) { return { ok: r.ok, obj: obj }; });
+      }).then(function (res) {
+        if (!res.ok) throw new Error(res.obj.detail || res.obj.message || "raw advance failed");
+        renderAsof(res.obj);
+        var a = res.obj.asof || {};
+        var st = res.obj.state || {};
+        var tag = res.obj.kind === "energy"
+          ? "能量 " + Number(a.cum_energy || 0).toFixed(0)
+          : "hits " + Number(a.cum_hits || 0).toFixed(0);
+        sessionBadge("raw · " + Number(a.cycle || 0).toFixed(0) +
+          " cycle · " + tag, "ok");
+      });
+    }
+
+    pull().catch(function (err) {
+      status("raw 失败：" + err.message, "error");
+      sessionBadge("raw 失败", "error");
+    }).then(function () {
+      if (btn) btn.disabled = false;
+    });
+  }
+
   function buildUI() {
     var root = document.createElement("div");
     root.id = "shm-copilot";
     root.innerHTML =
       '<section id="shm-copilot-panel" hidden>' +
-        '<div class="cp-head"><div><b id="shm-copilot-title">证据约束分析 · ' + esc(GID) + '</b>' +
+        '<div class="cp-head"><div><b id="shm-copilot-title">证据约束分析 · ' + esc(GID || "未选择") + '</b>' +
           "<small>raw → deterministic tool → verifier → claim</small></div>" +
           '<button class="cp-close" id="shm-copilot-close" aria-label="close">×</button></div>' +
         '<div class="cp-body">' +
@@ -446,7 +526,10 @@
           '<div class="cp-quick"><button data-t="0.62">62% · 拒答</button>' +
             '<button data-t="0.95">95% · 通过</button></div>' +
           '<button id="shm-copilot-ask">核验并回答</button>' +
-          '<button id="shm-asof" class="cp-asof">当前时刻状态</button>' +
+          '<div class="cp-two">' +
+            '<button id="shm-asof" class="cp-asof">当前时刻状态</button>' +
+            '<button id="shm-raw-source" class="cp-asof">raw 增量</button>' +
+          '</div>' +
           '<div id="shm-copilot-status">待核验</div>' +
           '<div id="shm-copilot-answer"></div>' +
         "</div>" +
@@ -465,6 +548,8 @@
     el("shm-copilot-ask").addEventListener("click", request);
     var asofBtn = el("shm-asof");
     if (asofBtn) asofBtn.addEventListener("click", asofAsk);
+    var rawBtn = el("shm-raw-source");
+    if (rawBtn) rawBtn.addEventListener("click", rawAsk);
     el("shm-copilot-range").addEventListener("input", function () {
       setT(this.value, false);
     });
@@ -524,8 +609,77 @@
     attempt();
   }
 
+  function buildHome() {
+    var box = document.createElement("div");
+    box.id = "shm-home";
+    box.innerHTML =
+      '<div class="home-card">' +
+        '<div class="home-kicker">SHM EVIDENCE SYSTEM</div>' +
+        '<h1>进入数据，而不是默认某个试件</h1>' +
+        '<p>先选数据和试件。没有预选 L1-06；进入后所有选择仍可在顶部切换。</p>' +
+        '<div class="home-row">' +
+          '<label>数据集<select id="shm-home-ds"></select></label>' +
+          '<label>试件<select id="shm-home-gid"></select></label>' +
+        '</div>' +
+        '<button id="shm-home-enter">进入看板</button>' +
+        '<button id="shm-home-skip" class="home-skip">不预选，浏览全部数据</button>' +
+        '<div class="home-foot">离线复评与在线监测共用同一页面；AI 证据助手按需展开。</div>' +
+      '</div>';
+    document.body.appendChild(box);
+
+    var dss = [];
+    if (window.SHM_DATASETS) {
+      Object.keys(window.SHM_DATASETS).forEach(function (id) {
+        var ds = window.SHM_DATASETS[id];
+        if (ds && ds.groups && ds.groups.length) dss.push(ds);
+      });
+    }
+    if (window.SHM_INDEX && window.SHM_INDEX.length) {
+      dss.unshift({ id: "main", name: "疲劳机主样本", groups: window.SHM_INDEX });
+    }
+    var dsSel = el("shm-home-ds"), gidSel = el("shm-home-gid");
+    dss.forEach(function (ds) {
+      var o = document.createElement("option");
+      o.value = ds.id;
+      o.textContent = ds.name || ds.id;
+      dsSel.appendChild(o);
+    });
+    function fillGids() {
+      var ds = dss.filter(function (x) { return x.id === dsSel.value; })[0];
+      gidSel.innerHTML = "";
+      (ds ? ds.groups : []).forEach(function (g) {
+        var o = document.createElement("option");
+        o.value = g.gid;
+        o.textContent = "试件 " + g.gid;
+        gidSel.appendChild(o);
+      });
+    }
+    dsSel.addEventListener("change", fillGids);
+    fillGids();
+    el("shm-home-enter").addEventListener("click", function () {
+      DS = dsSel.value;
+      GID = gidSel.value;
+      state.t = 1.0;
+      box.remove();
+      buildUI();
+      selectDashboard();
+      open(true);
+    });
+    el("shm-home-skip").addEventListener("click", function () {
+      box.remove();
+      buildUI();
+    });
+  }
+
   function init() {
     var params = new URLSearchParams(location.search);
+    var hasContext = params.has("gid") || params.has("ds");
+    if (!hasContext) {
+      GID = null;
+      DS = null;
+      buildHome();
+      return;
+    }
     GID = params.get("gid") || GID;
     DS = params.get("ds") || datasetFor(GID);
     buildUI();

@@ -116,6 +116,7 @@ def state_from_prefix(prefix: dict, cycle: float | None = None,
         ),
         "cycle_quality": str(prefix.get("cycle_quality", "legacy")),
         "cycle_note": str(prefix.get("cycle_note", "cycle source is not validated")),
+        "kind": "energy" if "frame_energy" in prefix else "hits",
         "asof": {
             "elapsed_s": float(ts[idx]),
             "elapsed_h": float(ts[idx] / 3600.0),

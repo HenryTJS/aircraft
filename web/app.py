@@ -103,6 +103,7 @@ class AskBody(BaseModel):
 
 class SessionCreate(BaseModel):
     gid: str = Field(default="L1-13", min_length=1, max_length=32)
+    source: str = Field(default="prefix", pattern="^(prefix|raw)$")
 
 
 class PztFrame(BaseModel):
@@ -124,6 +125,10 @@ class FramesBody(BaseModel):
 
 class AdvanceBody(BaseModel):
     cycle: float = Field(ge=0.0)
+
+
+class SourceBody(BaseModel):
+    frames: int = Field(default=600, ge=1, le=5000)
 
 
 class SessionAsk(BaseModel):
@@ -486,10 +491,15 @@ def _session_or_404(session_id: str) -> sessions.Session:
 @app.post("/api/sessions", status_code=201)
 def create_session(body: SessionCreate) -> dict:
     try:
-        s = sessions.create(body.gid)
+        s = sessions.create_raw(body.gid) if body.source == "raw" else sessions.create(body.gid)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"session": s.session_id, "gid": s.gid, "state": s.snapshot()}
+    return {
+        "session": s.session_id,
+        "gid": s.gid,
+        "source": body.source,
+        "state": s.snapshot(),
+    }
 
 
 @app.get("/api/sessions/{session_id}")
@@ -511,6 +521,15 @@ def advance_session(session_id: str, body: AdvanceBody) -> dict:
     s = _session_or_404(session_id)
     try:
         return s.advance_to(body.cycle)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.post("/api/sessions/{session_id}/source")
+def advance_source(session_id: str, body: SourceBody) -> dict:
+    s = _session_or_404(session_id)
+    try:
+        return s.advance_raw(body.frames)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 

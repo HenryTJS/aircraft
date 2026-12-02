@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from web import asof
+from web import asof, source as raw_source
 
 
 @dataclass
@@ -29,6 +29,7 @@ class Session:
     source: str = ""
     cycle_quality: str = ""
     cycle_note: str = ""
+    axis: str = "cycle"
     kind: str = "hits"
     paused: bool = False
     last_cycle: float | None = None
@@ -45,6 +46,7 @@ class Session:
     subscribers: list["queue.Queue[dict[str, Any]]"] = field(
         default_factory=list, repr=False
     )
+    _raw: Any = field(default=None, repr=False)
 
     def _emit(self, event: dict[str, Any]) -> None:
         self.events.append(event)
@@ -70,6 +72,7 @@ class Session:
             "source": self.source,
             "cycle_quality": self.cycle_quality,
             "cycle_note": self.cycle_note,
+            "axis": self.axis,
             "kind": self.kind,
             "paused": self.paused,
             "asof": {
@@ -88,10 +91,14 @@ class Session:
                 "pzt_age_cycles": age,
             },
             "boundary": {
-                "axis": "cycle",
+                "axis": self.axis,
                 "t85_available": False,
                 "contains_future": False,
-                "reason": "append-only prefix; no final n_f and no full-life t_x",
+                "reason": (
+                    self.cycle_note
+                    if self._raw is not None
+                    else "append-only prefix; no final n_f and no full-life t_x"
+                ),
             },
         }
 
@@ -179,6 +186,9 @@ class Session:
 
     def reset(self) -> dict[str, Any]:
         with self.lock:
+            if self._raw is not None:
+                self._raw.close()
+                self._raw = raw_source.make_source(self.gid, follow=True)
             self.last_cycle = None
             self.cum_hits = 0.0
             self.cum_energy = 0.0
@@ -206,7 +216,21 @@ class Session:
         At most one PZT state is attached per unchanged PZT index, so a long
         catch-up does not emit thousands of duplicate pzt_update events.
         """
+        if self._raw is not None:
+            raise ValueError("raw session advances with /source, not /advance")
         rows = asof.frames_until(self.gid, float(cycle), self.last_cycle)
+        if not rows:
+            snap = self.snapshot()
+            return {"accepted": 0, **snap, "events": list(self.events)[-20:]}
+        return self.ingest(rows)
+
+    def advance_raw(self, limit: int = 600) -> dict[str, Any]:
+        """Pull at most ``limit`` one-second rows from the raw DTA source."""
+        if self._raw is None:
+            raise ValueError("session is not backed by a raw source")
+        if self.paused:
+            raise ValueError("session is paused")
+        rows = self._raw.read(limit)
         if not rows:
             snap = self.snapshot()
             return {"accepted": 0, **snap, "events": list(self.events)[-20:]}
@@ -245,6 +269,28 @@ def create(gid: str = "L1-13") -> Session:
             cycle_quality=meta["cycle_quality"],
             cycle_note=meta["cycle_note"],
             kind=meta["kind"],
+        )
+        SESSIONS[s.session_id] = s
+    return s
+
+
+def create_raw(gid: str = "L1-13") -> Session:
+    """Create a session backed by a raw L1 DTA or a main CSV stream."""
+    try:
+        meta = raw_source.source_meta(gid, follow=True)
+    except KeyError:
+        raise ValueError("raw sessions are only available for L1 C3/C4 or main") from None
+    with SESSIONS_LOCK:
+        s = Session(
+            gid=meta["gid"],
+            dataset=meta["dataset"],
+            resolution=meta["resolution"],
+            source=meta["source"],
+            cycle_quality=meta["cycle_quality"],
+            cycle_note=meta["cycle_note"],
+            axis=meta["axis"],
+            kind=meta["kind"],
+            _raw=raw_source.make_source(gid, follow=True),
         )
         SESSIONS[s.session_id] = s
     return s

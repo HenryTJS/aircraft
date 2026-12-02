@@ -121,8 +121,9 @@ L1-36 的差异来自 43 帧 vs canonical 42 帧的边界取法。看板仍显�
 - `web.tests.test_planner`：34/34
 - `web.tests.test_api`：28/28
 - `web.tests.test_asof`：21/21（含 C3/C4 15 组、C1/C2 14 组 1 s 注册、API 断言与未来不变性）
-- `web.tests.test_session`：10/10（append-only 在线会话，含重复 cycle 合并、C1/C2 前缀推进）
-- 合计 112/112 通过，225.523 s。
+- `web.tests.test_session`：13/13（append-only 在线会话，含重复 cycle 合并、C1/C2 前缀推进、L1-13/L1-25 raw DTA、main-016 raw CSV）
+- `web.tests.test_source`：4/4（raw `.DTA` 前 600 帧 parity、limit 不丢边界 hit、follow 保持打开、main CSV 前 600 行 parity）
+- 本轮定向 15/15 通过，约 1.2 s；完整套件在 `test_api` 的长 PZT 用例处中止，未完成全量，不能写成全量通过。
 
 浏览器点击验证：
 
@@ -188,6 +189,10 @@ C1/C2 14 组也有 raw `.pridb` 1 s 前缀：1 s hit 是直接分箱，cycle 是
 22. **as-of 的前缀末帧可能略早于看板当前帧**。看板数据包与 `_l1cyc` 缓存来自不同导出批次；`searchsorted` 取不晚于查询时刻的最后一帧，宁可少算，不使用未来帧。这个差异已写进 `docs/asof_prefix.md`。
 23. **main-016 的寿命分数仍偏低且不是 RUL**。它只用 `SpectralEnergy` 的 `ce_log`，容量先验为 23 组留一；末帧点估计 71.83%，区间 45.58–96.19%，真值 100%。应读区间上界和趋势，不能把 71.83 当剩余寿命或剩余百分比。`Peak`、应变、5 路 FBG 未进入这条估计。
 24. **查询超过前缀末端会标 `beyond_prefix`**。main-016 的 AE 记录段只到 3144.1 s，查询更晚的 cycle 会返回末端状态并标 `beyond_prefix=true`，同时给出 `prefix_end_cycle` 与 `prefix_end_s`；不能把末端状态当查询时刻的在线结果。016、017、018、019、020、022 的应变/光纤文件做过对齐修复，长度被拉到与 AE 记录段一致；三者名义采样率都是 0.1 s，但长度不同，不能反推 AE 间隔或用修复后的 `ae_time_s`。
+
+25. **C3/C4 15 组已有 raw `.DTA` 增量会话**。`web/source.py::RawDtaSource` 从 `E:/l1/<gid>/AE/*.DTA` 当前文件偏移继续读，按 1 s 汇总 hit；多卷按文件名顺序和各自采集起始时刻拼接；`Session.advance_raw()` 接现有 append-only 会话；`POST /api/sessions/{id}/source` 每次最多拉 600 行。L1-13 前 600 帧的 cycle/hits 与 `prefix/L1-13_1s.npz` 前 600 行逐项一致，全文件合计 10,485,872 hits；L1-25 前 600 帧也与 `prefix/L1-25_1s.npz` 一致。它仍是**轮询 tail**，不是按文件增长自动监视的后台线程；`follow=True` 只在 EOF 保持句柄和当前秒，下一次 `/source` 轮询继续读，完整追加消息可被拾取，不完整消息可能读不到。raw 的 cycle 是 `elapsed_seconds * 名义频率`，不是 load-aware prefix cycle，也不是编码器实测。前端 `raw 增量` 按钮对 C3/C4 15 组可见，每次点击拉 600 行，不是自动定时器；raw 会话没有 PZT。不要把 raw 的时间近似 cycle 与看板前缀 cycle 当成同一条轴。
+
+26. **main 24 组已有 raw CSV 增量会话**。`web/source.py::RawCsvSource` 从 `E:/main/<gid>/<gid>声发射.csv` 当前行继续读，只取 `SpectralEnergy`；每行 0.1 s，`cycle = row_index * 0.1 * 5`，返回 `resolution="window-0.1s-raw"`、`kind="energy"`、`axis="time-approx-cycle"`、`cycle_quality="raw-window-nominal"`；`ce_log` 是 `log1p` 的增量累积。016 前 600 行的 cycle/energy 与 `prefix/main-016.npz` 逐项一致；L1-25 的 raw DTA 仍是另一条路径。它同样是轮询 tail，不是后台文件监视；main 的 5 Hz 是名义频率，不是编码器；C1/C2 `.pridb` 不走这条路径。前端 `raw 增量` 按钮对 main 24 组可见，能量卡显示累计能量/本窗能量/CElog，不再显示 hits。
 
 ## 结论
 

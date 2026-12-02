@@ -126,6 +126,58 @@ class TestSession(unittest.TestCase):
             self.assertGreater(body["asof"]["cum_hits"], 0)
             self.assertNotIn("n_f", body)
 
+    def test_raw_source_session(self):
+        r = self.client.post(
+            "/api/sessions", json={"gid": "L1-13", "source": "raw"}
+        )
+        self.assertEqual(r.status_code, 201, r.text)
+        sid = r.json()["session"]
+        r = self.client.post(f"/api/sessions/{sid}/source", json={"frames": 5})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["resolution"], "frame-1s-raw")
+        self.assertEqual(body["axis"], "time-approx-cycle")
+        self.assertEqual(body["accepted"], 5)
+        self.assertGreater(body["asof"]["cum_hits"], 0)
+        self.assertNotIn("t85_pct", body)
+        self.assertNotIn("n_f", body)
+        self.assertEqual(
+            self.client.post(
+                f"/api/sessions/{sid}/advance", json={"cycle": 100.0}
+            ).status_code,
+            409,
+        )
+
+    def test_raw_source_c3_multi_file(self):
+        r = self.client.post(
+            "/api/sessions", json={"gid": "L1-25", "source": "raw"}
+        )
+        self.assertEqual(r.status_code, 201, r.text)
+        sid = r.json()["session"]
+        r = self.client.post(f"/api/sessions/{sid}/source", json={"frames": 3})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["resolution"], "frame-1s-raw")
+        self.assertEqual(body["accepted"], 3)
+        self.assertGreater(body["asof"]["cum_hits"], 0)
+        self.assertEqual(body["axis"], "time-approx-cycle")
+
+    def test_main_raw_csv_session(self):
+        r = self.client.post(
+            "/api/sessions", json={"gid": "016", "source": "raw"}
+        )
+        self.assertEqual(r.status_code, 201, r.text)
+        sid = r.json()["session"]
+        r = self.client.post(f"/api/sessions/{sid}/source", json={"frames": 5})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["resolution"], "window-0.1s-raw")
+        self.assertEqual(body["kind"], "energy")
+        self.assertEqual(body["accepted"], 5)
+        self.assertGreater(body["asof"]["cum_energy"], 0.0)
+        self.assertNotIn("t85_pct", body)
+        self.assertNotIn("n_f", body)
+
     def test_duplicate_zero_cycle_is_merged(self):
         # L1-14 has 961 rows at cycle 0 before the first load burst.  The
         # advance path must merge them into one strictly increasing frame,
