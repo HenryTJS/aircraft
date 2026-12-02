@@ -139,6 +139,93 @@ def state_from_prefix(prefix: dict, cycle: float | None = None,
     }
 
 
+def describe(gid: str) -> dict:
+    """Return the static prefix facts a session needs."""
+    canonical = _canonical(gid)
+    prefix = _load(canonical)
+    cycles = np.asarray(prefix["cycle"], dtype=float)
+    ts = np.asarray(prefix["t_s"], dtype=float)
+    kind = "hits" if "frame_hits" in prefix else (
+        "energy" if "frame_energy" in prefix else "unknown"
+    )
+    return {
+        "gid": canonical,
+        "dataset": str(prefix.get("dataset", "")),
+        "resolution": str(prefix.get("resolution", "frame")),
+        "source": str(prefix.get("source", "")),
+        "cycle_source": str(prefix.get("cycle_source", "legacy; source unknown")),
+        "f_hz_source": str(prefix.get("f_hz_source", "legacy; source unknown")),
+        "f_nominal_hz": (
+            float(prefix["f_nominal_hz"]) if "f_nominal_hz" in prefix else None
+        ),
+        "cycle_quality": str(prefix.get("cycle_quality", "legacy")),
+        "cycle_note": str(prefix.get("cycle_note", "cycle source is not validated")),
+        "kind": kind,
+        "first_cycle": float(cycles[0]),
+        "last_cycle": float(cycles[-1]),
+        "first_s": float(ts[0]),
+        "last_s": float(ts[-1]),
+        "n_frames": int(len(cycles)),
+    }
+
+
+def frames_until(gid: str, cycle: float, after_cycle: float | None = None) -> list[dict]:
+    """Prefix rows in ``(after_cycle, cycle]``; PZT only when its state changes."""
+    canonical = _canonical(gid)
+    prefix = _load(canonical)
+    cycles = np.asarray(prefix["cycle"], dtype=float)
+    end = int(np.searchsorted(cycles, float(cycle), side="right") - 1)
+    if end < 0:
+        return []
+    start = 0 if after_cycle is None else int(
+        np.searchsorted(cycles, float(after_cycle), side="right")
+    )
+    if start > end:
+        return []
+    # Some raw traces have a long run of cycle=0 before the first load burst.  Merge
+    # rows that share a cycle so the session sees one strictly increasing frame and
+    # the totals at that cycle are preserved.
+    segment = cycles[start:end + 1]
+    unique, inv = np.unique(segment, return_inverse=True)
+    counts = np.bincount(inv)
+    last_per_group = np.cumsum(counts) - 1
+    hits = np.zeros(len(unique), dtype=float)
+    energy = np.zeros(len(unique), dtype=float)
+    ce_log = None
+    if "frame_hits" in prefix:
+        hits = np.bincount(
+            inv, weights=np.asarray(prefix["frame_hits"])[start:end + 1]
+        )
+    elif "frame_energy" in prefix:
+        energy = np.bincount(
+            inv, weights=np.asarray(prefix["frame_energy"])[start:end + 1]
+        )
+        if "ce_log" in prefix:
+            ce_log = np.asarray(prefix["ce_log"])[start:end + 1][last_per_group]
+    rows: list[dict] = []
+    pzt_cycle = np.asarray(prefix.get("pzt_cycle", []), dtype=float)
+    last_pzt = None
+    for group_index, cur in enumerate(unique):
+        row: dict = {
+            "cycle": float(cur),
+            "hits": float(hits[group_index]),
+            "energy": float(energy[group_index]),
+        }
+        if ce_log is not None:
+            row["ce_log"] = float(ce_log[group_index])
+        if len(pzt_cycle):
+            j = int(np.searchsorted(pzt_cycle, cur, side="right") - 1)
+            if j >= 0 and j != last_pzt:
+                row["pzt"] = {
+                    "cycle": float(pzt_cycle[j]),
+                    "D": float(np.asarray(prefix["pzt_d"])[j]),
+                    "tof_drift_us": float(np.asarray(prefix["pzt_tof_drift"])[j]),
+                }
+                last_pzt = j
+        rows.append(row)
+    return rows
+
+
 def state(gid: str, cycle: float | None = None, at_s: float | None = None,
           with_life: bool = False) -> dict:
     canonical = _canonical(gid)

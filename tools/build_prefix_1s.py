@@ -111,6 +111,112 @@ def _silent_1s(frame: np.ndarray, n_hits: np.ndarray, bin_s: int = 60) -> np.nda
     return silent_bin[(frame - first) // bin_s]
 
 
+def _build_pridb(gid: str) -> dict:
+    """C1/C2: 1 s hit bins from raw .pridb, cycle from the campaign anchor.
+
+    C1 has FBG block anchors, C2 has DFOS segment anchors.  The anchor maps
+    wall time to cycle using the published test schedule; it does not use the
+    damage state of later rows.  Rows are clipped to n_f and made monotone,
+    so the online stream never moves backwards.  This is a 1 s hit axis, not
+    an encoder-measured cycle axis.
+    """
+    _load_modules()
+    metric_dir = str(ROOT / "skills" / "metric")
+    if metric_dir not in sys.path:
+        sys.path.insert(0, metric_dir)
+    from datasets import N_F as NF_TABLE
+    from pridb import _read_bins  # type: ignore
+
+    ae = RES.parent / gid / "AE"
+    files = sorted(ae.glob("*.pridb")) if ae.exists() else []
+    if not files:
+        raise SystemExit("no .pridb for %s" % gid)
+    times: list[np.ndarray] = []
+    counts: list[np.ndarray] = []
+    offset = 0.0
+    for f in files:
+        t, c, _ = _read_bins(f)
+        if not len(t):
+            continue
+        times.append(t + offset)
+        counts.append(c)
+        offset = float(times[-1][-1]) + 1.0
+    if not times:
+        raise SystemExit("no hits in %s" % ae)
+    t_bins = np.concatenate(times)
+    hits_sparse = np.concatenate(counts)
+
+    # Dense 1 s grid: empty seconds are real zeros, not missing values.
+    frame = np.arange(int(t_bins[0]), int(t_bins[-1]) + 1, dtype=np.int64)
+    hits = np.zeros(len(frame), dtype=float)
+    np.add.at(hits, (t_bins.astype(np.int64) - frame[0]), hits_sparse)
+
+    n_f = float(NF_TABLE.get(gid) or 0.0)
+    if n_f <= 0:
+        raise SystemExit("no n_f for %s" % gid)
+    with contextlib.redirect_stdout(sys.stderr):
+        import evaluate_l1_hi_ae as e  # type: ignore
+    raw_cycle = np.asarray(e._cycle_of(gid, frame.astype(float) + 0.5, n_f), dtype=float)
+    raw_end = float(np.nanmax(raw_cycle)) if np.isfinite(raw_cycle).any() else 0.0
+    cycle = np.nan_to_num(raw_cycle, nan=0.0)
+    cycle = np.clip(cycle, 0.0, n_f)
+    cycle = np.maximum.accumulate(cycle)
+    rel = abs(raw_end - n_f) / n_f if n_f else 1.0
+    if rel <= 0.05 and raw_end <= n_f * 1.05:
+        quality = "anchor"
+    elif raw_end > n_f * 1.05:
+        quality = "anchor-clipped"
+    elif rel <= 0.15:
+        quality = "anchor-low"
+    else:
+        quality = "anchor-unverified"
+
+    cum_hits = np.cumsum(hits)
+    out = {
+        "gid": np.array(gid),
+        "dataset": np.array("L1"),
+        "resolution": np.array("frame-1s"),
+        "source": np.array(
+            "raw .pridb 1s -> dense; campaign anchor time->cycle; "
+            "clip to n_f; no per-row final n_f"
+        ),
+        "cycle_source": np.array(
+            "C1 FBG block / C2 DFOS segment anchor time->cycle; "
+            "C2 segment normalization uses n_f; not a causal cycle axis"
+        ),
+        "cycle_quality": np.array(quality),
+        "cycle_note": np.array(
+            "anchor mapping, not encoder measured; C2 uses n_f in segment "
+            "normalization and both clip to n_f; not a strictly causal cycle"
+        ),
+        "f_hz_source": np.array("campaign anchor (C1 FBG block, C2 DFOS segment)"),
+        "t_s": (frame - frame[0]).astype(float),
+        "cycle": cycle,
+        "frame_s": np.array(1.0),
+        "frame_hits": hits,
+        "cum_hits": cum_hits,
+        "hit_rate_h": hits * 3600.0,
+        "n_windows": np.array(len(frame), dtype=np.int64),
+        "frame_index": frame,
+    }
+    out.update(_pzt(gid))
+    PREFIX.mkdir(parents=True, exist_ok=True)
+    dst = PREFIX / ("%s_1s.npz" % gid)
+    np.savez_compressed(dst, **out)
+    return {
+        "gid": gid,
+        "out": str(dst),
+        "frames": int(len(frame)),
+        "first_cycle": float(cycle[0]),
+        "last_cycle": float(cycle[-1]),
+        "raw_anchor_end_cycle": raw_end,
+        "cycle_quality": quality,
+        "n_f_check": n_f,
+        "pzt_states": int(len(out["pzt_cycle"])),
+        "bytes": int(dst.stat().st_size),
+    }
+
+
 def build(gid: str) -> dict:
     _, ae_cycle, N_F = _load_modules()
 
@@ -228,12 +334,19 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gid", default=None)
     ap.add_argument("--all", action="store_true", help="all C3/C4 groups in cases/l1.json")
+    ap.add_argument("--c1c2", action="store_true", help="all C1/C2 groups (raw .pridb)")
     args = ap.parse_args()
 
     if args.all:
         cfg = json.loads(L1_JSON.read_text(encoding="utf-8"))
         gids = [gid for gid, entry in cfg.items() if entry.get("campaign") in ("C3", "C4")]
         results = [build(gid) for gid in gids]
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+        return 0
+    if args.c1c2:
+        cfg = json.loads(L1_JSON.read_text(encoding="utf-8"))
+        gids = [gid for gid, entry in cfg.items() if entry.get("campaign") in ("C1", "C2")]
+        results = [_build_pridb(gid) for gid in gids]
         print(json.dumps(results, ensure_ascii=False, indent=2))
         return 0
 

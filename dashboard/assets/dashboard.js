@@ -1087,12 +1087,14 @@
    * ============================================================ */
   function play() {
     if (!S.data) return;
-    if (S.frame >= S.data.nfr - 1) S.frame = 0;
+    var restart = S.frame >= S.data.nfr - 1;
+    if (restart) S.frame = 0;
     S.playing = true;
     S.last = 0;
     el.btnRun.classList.add('playing');
     el.btnRun.querySelector('b').textContent = '暂停监测';
     pushLog(0, '系统', '在线监测已启动 · 试件 ' + S.gid);
+    if (window.SHM_SESSION_PLAY) window.SHM_SESSION_PLAY(S.gid, restart);
     S.dirty = true;
   }
 
@@ -1100,12 +1102,14 @@
     S.playing = false;
     el.btnRun.classList.remove('playing');
     el.btnRun.querySelector('b').textContent = '开始监测';
+    if (window.SHM_SESSION_PAUSE) window.SHM_SESSION_PAUSE();
     if (auto) pushLog(0, '系统', '数据回放结束 · 试件 ' + S.gid + ' 全程监测完成');
     invalidate();
   }
 
   function reset() {
     pause(false);
+    if (window.SHM_SESSION_RESET) window.SHM_SESSION_RESET();
     S.frame = 0; S.warnIdx = 0;
     el.logList.innerHTML = '<div class="log-empty">— 暂无记录 —</div>';
     S.logCount = 0; el.logCount.textContent = '0 条';
@@ -1129,6 +1133,10 @@
       if (S.frame >= end) { S.frame = end; pause(true); }
       syncWarn();
       render();
+      if (window.SHM_SESSION_TICK && window.SHM_CURRENT) {
+        var cur = window.SHM_CURRENT();
+        if (cur) window.SHM_SESSION_TICK(S.gid, cur.cycle);
+      }
     } else if (S.dirty) {
       S.dirty = false; syncWarn(); render();
     }

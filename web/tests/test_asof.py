@@ -107,23 +107,24 @@ class TestAsOf(unittest.TestCase):
         self.assertEqual(a["asof"], b["asof"])
         self.assertEqual(a["gid"], "main-016")
 
-    def test_any_l1_block_prefix(self):
+    def test_any_l1_c2_1s_prefix(self):
         r = self.client.get("/api/asof", params={"gid": "L1-49", "cycle": 10000})
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertEqual(body["gid"], "L1-49")
-        self.assertEqual(body["resolution"], "block-500cyc")
+        self.assertEqual(body["resolution"], "frame-1s")
         self.assertLessEqual(body["state"]["cycle"], 10000)
         self.assertIn("cum_hits", body["state"])
         self.assertNotIn("t85_pct", body)
         self.assertNotIn("n_f", body)
 
-    def test_any_l1_frame_prefix(self):
+    def test_any_l1_c1_1s_prefix(self):
         r = self.client.get("/api/asof", params={"gid": "L1-03", "cycle": 50000})
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertEqual(body["gid"], "L1-03")
-        self.assertIn("cum_energy", body["state"])
+        self.assertEqual(body["resolution"], "frame-1s")
+        self.assertIn("cum_hits", body["state"])
         self.assertLessEqual(body["state"]["cycle"], 50000)
 
     def test_any_main_prefix(self):
@@ -228,6 +229,29 @@ class TestAsOf(unittest.TestCase):
             }
             for key in ("pzt_cycle", "pzt_d", "pzt_tof_drift"):
                 cut[key] = full[key][:int(np.searchsorted(full[key], q, side="right"))]
+            a = state_from_prefix(full, cycle=q)
+            b = state_from_prefix(cut, cycle=q)
+            self.assertEqual(a["state"], b["state"], gid)
+            self.assertEqual(a["pzt"], b["pzt"], gid)
+            self.assertEqual(a["asof"], b["asof"], gid)
+
+    def test_c1_c2_future_invariance(self):
+        gids = ("L1-03", "L1-04", "L1-05", "L1-09", "L1-23",
+                "L1-49", "L1-50", "L1-51", "L1-52", "L1-54",
+                "L1-55", "L1-56", "L1-59", "L1-60")
+        for gid in gids:
+            full = {k: np.asarray(v) for k, v in np.load(
+                PREFIX / f"{gid}_1s.npz", allow_pickle=True).items()}
+            q = float(full["cycle"][len(full["cycle"]) // 2])
+            k = int(np.searchsorted(full["cycle"], q, side="right"))
+            cut = {
+                key: (v[:k] if isinstance(v, np.ndarray) and v.ndim == 1
+                      and len(v) == len(full["cycle"]) else v)
+                for key, v in full.items()
+            }
+            for key in ("pzt_cycle", "pzt_d", "pzt_tof_drift"):
+                arr = np.asarray(full[key])
+                cut[key] = arr[:int(np.searchsorted(arr, q, side="right"))]
             a = state_from_prefix(full, cycle=q)
             b = state_from_prefix(cut, cycle=q)
             self.assertEqual(a["state"], b["state"], gid)

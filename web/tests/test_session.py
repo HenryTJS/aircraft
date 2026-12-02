@@ -91,6 +91,53 @@ class TestSession(unittest.TestCase):
             400,
         )
 
+    def test_main_session_uses_energy_axis(self):
+        sid = self._new("016")
+        r = self.client.post(f"/api/sessions/{sid}/advance", json={"cycle": 10.0})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["gid"], "main-016")
+        self.assertEqual(body["resolution"], "window-0.1s")
+        self.assertEqual(body["kind"], "energy")
+        self.assertGreater(body["state"]["last_energy"], 0.0)
+        self.assertEqual(body["accepted"], 21)
+        self.assertNotIn("t85_pct", body)
+
+    def test_c3_session_advances_from_prefix(self):
+        sid = self._new("L1-06")
+        r = self.client.post(f"/api/sessions/{sid}/advance", json={"cycle": 10.0})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["resolution"], "frame-1s")
+        self.assertEqual(body["kind"], "hits")
+        self.assertGreater(body["asof"]["cum_hits"], 0)
+        self.assertNotIn("n_f", body)
+
+    def test_c1_c2_sessions_advance(self):
+        for gid, cycle in (("L1-03", 100000.0), ("L1-49", 10000.0)):
+            sid = self._new(gid)
+            r = self.client.post(
+                f"/api/sessions/{sid}/advance", json={"cycle": cycle}
+            )
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
+            self.assertEqual(body["resolution"], "frame-1s")
+            self.assertEqual(body["kind"], "hits")
+            self.assertGreater(body["asof"]["cum_hits"], 0)
+            self.assertNotIn("n_f", body)
+
+    def test_duplicate_zero_cycle_is_merged(self):
+        # L1-14 has 961 rows at cycle 0 before the first load burst.  The
+        # advance path must merge them into one strictly increasing frame,
+        # preserving the total hits.
+        sid = self._new("L1-14")
+        r = self.client.post(f"/api/sessions/{sid}/advance", json={"cycle": 0.0})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["accepted"], 1)
+        self.assertEqual(body["asof"]["n_frames"], 1)
+        self.assertGreater(body["asof"]["cum_hits"], 1000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

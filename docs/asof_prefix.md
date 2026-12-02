@@ -9,9 +9,9 @@
 | 数据 | 组数 | 分辨率 | 来源 | 说明 |
 |---|---:|---|---|---|
 | L1 C3/C4 | 15 | frame-1s | raw `.DTA` + raw FBG | 稠密 1 s；L1-30/34 的 cycle 质量标为 unverified |
-| L1 C1/C2 | 14 | block | `_l1_hi` / `hi_of_group` | C1 块级，C2 500-cycle 块级 |
+| L1 C1/C2 | 14 | frame-1s | raw `.pridb` + campaign anchor | 稠密 1 s hits；cycle 是 C1 FBG 块锚 / C2 DFOS 段锚，不是逐秒载荷 |
 | main | 24 | window-0.1s | `E:/main/<gid>/<gid>声发射.csv` | 0.1 s/行、5 Hz 换算 cycle、SpectralEnergy；016 只覆盖 3144.1 s |
-| 合计 | 53 | | | 不含 L2、F-MOC；15 个 `_1s` 文件是同一组的替代分辨率，不另计 |
+| 合计 | 53 | | | 不含 L2、F-MOC；29 个 `_1s` 文件是同一组的替代分辨率，不另计 |
 
 `prefix/registry.json` 从实际 `.npz` 生成，记录 `gid/dataset/resolution/frames/first_cycle/last_cycle/source/cycle_quality/has_pzt`。API 也扫描同一目录，所以注册表和 API 不会各维护一份白名单。
 
@@ -68,42 +68,39 @@ conda run --no-capture-output -n xjtushm python l1/ae_frames.py --frame-s 1 --ta
 conda run --no-capture-output -n xjtushm python tools/build_prefix_1s.py --all
 ```
 
-C1/C2 仍为块级；不要把这层 1 s 与离线 600 s / 500-cycle 口径混用。
+### C1/C2 十四组：raw `.pridb` 1 s
 
-### 块级 C1
+C1/C2 的 raw AE 不是 `.DTA`，而是 `.pridb`。`tools/build_prefix_1s.py --c1c2` 直接从 `.pridb` 的 `Time` 做 1 s 分箱，不读旧 `_l1_hi` / `hi_of_group` 块级数组：
 
-C1 没有逐帧 hits 缓存，`tools/build_prefix.py` 改用 `_l1_hi_<gid>.npz` 的绝对 `cyc` 与块级 `ae_energy`：
+- 输入：`D:/shm/l1/<gid>/AE/*.pridb`；`pridb._read_bins(path, bin_s=1.0)` 逐文件取 1 s hit 计数，多卷按文件顺序拼接。
+- 输出：`prefix/<gid>_1s.npz`，稠密 1 s 网格；无事件秒 `frame_hits=0`，不插值。
+- cycle：`evaluate_l1_hi_ae._cycle_of(gid, frame+0.5, n_f)` 把秒映射到 campaign 的绝对 cycle；C1 用 FBG 块锚，C2 用 DFOS 段锚。结果先 `nan_to_num`、`clip(0,n_f)`、`maximum.accumulate`，保证不回退。
+- C1 的 FBG 块锚不按 `n_f` 归一；C2 的 DFOS 段锚用 `n_f` 做段归一化，并 clip 到 `n_f`。因此 C2 的 cycle 轴不是严格因果轴，只是 campaign 的调度坐标；`n_f` 不写入行，但参与了 C2 的映射。`cycle_quality="anchor"` 只表示末端对齐，不是因果性证明。
+- `resolution="frame-1s"`，`source="raw .pridb 1s -> dense; campaign anchor time->cycle; clip to n_f; no per-row final n_f"`。
+- C1 带 PZT 的最近状态；C2 的 PZT 为空，`pzt=null`。
+- 这不是逐秒连续载荷，也不是编码器实测 cycle；C1/C2 没有逐秒载荷记录，只有 campaign 锚点。
 
-- `t_s = cycle / 2.0`
-- `frame_s = median(diff(cycle)) / 2.0`
-- `frame_energy`、`cum_energy`、`ce_log = cumsum(log1p(frame_energy))`
-- `resolution="block"`，`source="_l1_hi"`
+| gid | frames | first_cycle | last_cycle | n_f | 质量 |
+|---|---:|---:|---:|---:|---|
+| L1-03 | 156132 | 0.00 | 152458.00 | 152458 | anchor |
+| L1-04 | 240806 | 0.00 | 280098.00 | 280098 | anchor |
+| L1-05 | 145129 | 0.00 | 144969.00 | 144969 | anchor |
+| L1-09 | 142189 | 0.00 | 133281.00 | 133281 | anchor |
+| L1-23 | 589872 | 0.00 | 434215.69 | 438000 | anchor |
+| L1-49 | 80781 | 0.00 | 43503.35 | 43702 | anchor |
+| L1-50 | 96940 | 0.00 | 60283.93 | 60500 | anchor |
+| L1-51 | 234927 | 0.00 | 89282.44 | 89431 | anchor |
+| L1-52 | 314055 | 7381.69 | 368336.23 | 368558 | anchor |
+| L1-54 | 409951 | 8176.04 | 510754.97 | 510961 | anchor |
+| L1-55 | 219510 | 0.00 | 221115.92 | 221356 | anchor |
+| L1-56 | 582106 | 0.00 | 750220.71 | 751226 | anchor |
+| L1-59 | 154132 | 484.24 | 104131.90 | 105137 | anchor |
+| L1-60 | 174251 | 0.00 | 165661.04 | 165884 | anchor |
 
-这是 2 Hz 载荷换算的时间，不是原始采样时钟。
-
-### 块级 C2
-
-C2 没有逐帧缓存，`_l1_ae_shape` 的 `life` 是归一化寿命，不能直接做在线轴。`tools/build_prefix.py` 的 `_build_anchor()` 调：
-
-```python
-import evaluate_l1_hi_ae as e
-state = e.hi_of_group(gid)
-```
-
-取 `state["cyc"]` 与 `state["hit_bin"]`：
-
-- `t_s = cycle / 2.0`
-- `frame_s = median(diff(cycle)) / 2.0`
-- `frame_hits`、`cum_hits`、`hit_rate_h`
-- `resolution="block-500cyc"`，`source="evaluate_l1_hi_ae.hi_of_group"`
-- 不存 `n_f`，不存全寿命总 hits
-
-C2 的 PZT 数据为空数组，因此 `pzt=null`。这是 500-cycle 分辨率，不是逐帧在线。
-
-重新生成全部 29 组：
+重建：
 
 ```bash
-conda run --no-capture-output -n xjtushm python tools/build_prefix.py --all
+conda run --no-capture-output -n xjtushm python tools/build_prefix_1s.py --c1c2
 ```
 
 ## main
@@ -146,14 +143,14 @@ GET /api/asof?gid=016&cycle=10000&life=1
   "status": "ok",
   "gid": "L1-49",
   "dataset": "L1",
-  "resolution": "block-500cyc",
-  "asof": {"elapsed_s": 4875.0, "elapsed_h": 1.354, "cycle": 9750.0},
+  "resolution": "frame-1s",
+  "asof": {"elapsed_s": 6996.0, "elapsed_h": 1.943, "cycle": 9999.734},
   "state": {
-    "frame_index": 19,
-    "cycle": 9750.0,
-    "cum_hits": 91930,
-    "frame_hits": 6788,
-    "hit_rate_h": 97747.2
+    "frame_index": 6996,
+    "cycle": 9999.734,
+    "cum_hits": 112789,
+    "frame_hits": 57,
+    "hit_rate_h": 205200.0
   },
   "pzt": null,
   "boundary": {
@@ -175,14 +172,14 @@ conda run --no-capture-output -n xjtushm python -m unittest web.tests.test_asof 
 ```
 
 - 53/53 前缀通过 API 中点查询，全部 `status=ok`，无 `t85_pct`/`n_f`，`contains_future=false`。
-- 53/53 前缀通过“把文件截到中点再查同一 cycle”的未来不变性检查，`state/pzt/asof` 完全一致；C3/C4 15 组 1 s 前缀另做截断检查，15/15 通过。
-- `web.tests.test_asof` 20/20 通过；新增 C3/C4 15 组 1 s 注册、API 断言和未来不变性测试。
-- 全量 107/107 通过；core 28.095 s，web 197.843 s；as-of 套件 20/20。
-- 浏览器：L1-13 与 main-016 点“当前时刻状态”均返回前缀状态；main-016 追加寿命分数和区间。前端按钮已对所有已注册 gid 放开，不再只认 L1-13 与 main-016；C1/C2 显示块级状态，main 其余组显示窗级能量，只有 main-016 带寿命分数。
+- 未来截断检查：C3/C4 15/15、C1/C2 14/14、main-016 通过；其余 main 组走同一前缀生成逻辑，未逐个做截断检查。
+- `web.tests.test_asof` 21/21 通过；新增 C1/C2 14 组 1 s 注册、API 断言和未来不变性测试。
+- 全量 112/112 通过，225.523 s；as-of 套件 21/21。
+- 浏览器：L1-13 与 main-016 点“当前时刻状态”均返回前缀状态；main-016 追加寿命分数和区间。前端按钮已对所有已注册 gid 放开，不再只认 L1-13 与 main-016；C1/C2 返回 `frame-1s` 的 hits，main 其余组显示窗级能量，只有 main-016 带寿命分数。
 
 ## 边界
 
-- C1/C2 是块级，C2 是 500-cycle 分辨率，不是逐帧；不能宣称逐帧在线。
+- C1/C2 的 hit 轴是真 1 s，但 cycle 是 C1 FBG 块锚 / C2 DFOS 段锚的时间映射，不是逐秒连续载荷或编码器实测；不能把 `frame-1s` 读成 cycle 也逐秒实测。
 - `pzt` 是最近一个不晚于查询 cycle 的状态，不插值；C2 没有 PZT。
 - 前缀最后一帧可能略早于看板当前帧，因为看板包与缓存来自不同导出批次；宁可少算，不使用未来帧。
 - main 的 `cycle` 由 0.1 s 行与 5 Hz 载荷换算，是记录进度，不是损伤度或 RUL；AE 记录段只到 3144.1 s，查询超过末端会返回末端并标 `beyond_prefix`。

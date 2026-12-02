@@ -4,6 +4,9 @@
   var GID = "L1-06";
   var DS = "c3";
   var state = { t: 0.95, open: false, busy: false, q: "" };
+  var sessionState = {
+    id: null, gid: null, busy: false, lastAt: 0, disabled: false, promise: null
+  };
 
   function datasetFor(gid) {
     var c1 = ["L1-03", "L1-04", "L1-05", "L1-09", "L1-23"];
@@ -64,6 +67,102 @@
     if (!box) return;
     box.className = cls || "";
     box.textContent = text;
+  }
+
+  function sessionBadge(text, cls) {
+    var box = el("shm-session-badge");
+    if (!box) return;
+    box.className = "cp-session " + (cls || "");
+    box.textContent = text;
+  }
+
+  function sessionRequest(path, body) {
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().then(function (obj) { return { ok: r.ok, obj: obj }; });
+    });
+  }
+
+  function ensureSession(gid) {
+    if (sessionState.id && sessionState.gid === gid) {
+      return Promise.resolve(sessionState.id);
+    }
+    if (sessionState.promise) return sessionState.promise;
+    sessionBadge("建立会话…", "");
+    sessionState.promise = sessionRequest("/api/sessions", { gid: gid })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.obj.detail || "session create failed");
+        sessionState.id = res.obj.session;
+        sessionState.gid = gid;
+        sessionBadge("会话 " + res.obj.state.resolution + " · " + res.obj.gid, "ok");
+        return sessionState.id;
+      }).catch(function (err) {
+        sessionState.disabled = true;
+        sessionBadge("会话不可用：" + err.message, "error");
+        throw err;
+      }).then(function (id) {
+        return id;
+      }).finally(function () {
+        sessionState.promise = null;
+      });
+    return sessionState.promise;
+  }
+
+  function sessionAdvance(gid, cycle) {
+    if (sessionState.disabled) return;
+    var now = Date.now();
+    if (now - sessionState.lastAt < 180) return;
+    sessionState.lastAt = now;
+    ensureSession(gid).then(function (id) {
+      if (sessionState.busy) return;
+      sessionState.busy = true;
+      return sessionRequest("/api/sessions/" + encodeURIComponent(id) + "/advance",
+        { cycle: cycle }).then(function (res) {
+        if (!res.ok) throw new Error(res.obj.detail || "advance failed");
+        var st = res.obj.state || {};
+        var a = res.obj.asof || {};
+        var tag = res.obj.kind === "energy"
+          ? "能量 " + Number(st.last_energy || 0).toFixed(0)
+          : "hits " + Number(st.last_hits || 0).toFixed(0);
+        sessionBadge("会话 · " + Number(a.cycle || 0).toFixed(0) +
+          " cycle · " + tag, "ok");
+      }).catch(function (err) {
+        sessionBadge("会话错误：" + err.message, "error");
+      }).then(function () { sessionState.busy = false; });
+    }).catch(function () { /* badge already set */ });
+  }
+
+  function sessionPlay(gid, restart) {
+    if (!gid) return;
+    sessionState.disabled = false;
+    var same = sessionState.id && sessionState.gid === gid;
+    if (restart && same) {
+      sessionRequest("/api/sessions/" + encodeURIComponent(sessionState.id) + "/reset", {})
+        .then(function () { sessionBadge("会话已复位 · " + gid, ""); });
+    } else if (!same) {
+      sessionState.id = null;
+      sessionState.gid = null;
+      sessionState.promise = null;
+    }
+    ensureSession(gid).then(function () {
+      var ctx = window.SHM_CURRENT ? window.SHM_CURRENT() : null;
+      if (ctx) sessionAdvance(gid, ctx.cycle);
+    }).catch(function () { /* badge already set */ });
+  }
+
+  function sessionPause() {
+    if (!sessionState.id) return;
+    sessionRequest("/api/sessions/" + encodeURIComponent(sessionState.id) + "/pause", {})
+      .then(function () { sessionBadge("会话已暂停", ""); });
+  }
+
+  function sessionReset() {
+    if (!sessionState.id) return;
+    sessionRequest("/api/sessions/" + encodeURIComponent(sessionState.id) + "/reset", {})
+      .then(function () { sessionBadge("会话已复位", ""); });
   }
 
   function resolvedNote(obj) {
@@ -353,6 +452,7 @@
         "</div>" +
       "</section>" +
       '<div id="shm-direct-bar">' +
+        '<span id="shm-session-badge" class="cp-session">会话未启动</span>' +
         '<input id="shm-direct-q" maxlength="500" autocomplete="off" ' +
           'placeholder="直接问，例如 L1-13 的 AE/PZT t85 一致性">' +
         '<button id="shm-direct-ask">提问</button>' +
@@ -450,4 +550,8 @@
   }
 
   window.SHM_COPILOT = { setT: setT, ask: request, asof: asofAsk, open: open };
+  window.SHM_SESSION_PLAY = sessionPlay;
+  window.SHM_SESSION_TICK = sessionAdvance;
+  window.SHM_SESSION_PAUSE = sessionPause;
+  window.SHM_SESSION_RESET = sessionReset;
 })();

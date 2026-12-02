@@ -25,12 +25,12 @@
 | 3B QLoRA | **未开始** |
 | case 级评测 | **v0 已跑**：30 题 5 类 + 11 题 hard set；30 题规则饱和，hard set 首轮 fallback 5/10、LLM 6/10，补跨 gid / 报告审计 / 时间门守卫后 fallback 9/10、LLM 10/10；新增 F-MOC 题后 fallback 10/11（H01 仍失败）；仍不是独立证据 |
 | dashboard | **已迁入** `aircraft/dashboard`；`data/` 不入库，生成器通过 `AIRCRAFT_ROOT` 写回 |
-| `web/app.py` | **29 个 L1 gid + F-MOC spec1–7 + 受限 planner**：FastAPI 壳 + `/api/ask` + `/api/asof` + `/api/sessions/*` + 时间门 + 问题输入 + 证据抽屉；`cases/l1.json` 注册 29 组，`web/datasets.py` 合并 F-MOC；支持 `ok/partial/insufficient/refused/unsupported`。顶部 direct-ask 可从问题解析 `L1-xx`/`specN` 与 `t=0.8`/`在 80% 时`，响应带 `resolved`；问题没写 t 时默认 `t=1.0` 全寿命回顾，滑杆只作面板提问的 fallback。`/api/asof` 覆盖 53 组（29 个 L1 + 24 个 main）查询时刻之前的前缀状态，不返回 `t85`；C3/C4 15 组已是真 1 s 前缀，L1-30/34 的 cycle 标 `nominal-unverified`，L1-31/36 标 `nominal-low`；C1/C2 仍为块级；`main-016&life=1` 追加 23 组留一的纯 Bayes 寿命分数，明确不是 RUL；主样本看板 `?ds=main&gid=016&assistant=1` 已接“当前时刻状态” |
-| `web/session.py` | **L1-13 在线会话原型**：append-only 批量喂帧、暂停/恢复/重置、SSE、当前状态问答；热路径不调用 LLM，不返回 `t85`/`t50`/RUL；整批先校验再写入；6/6 测试。不是完整流式解析，客户端仍需切帧 |
+| `web/app.py` | **29 个 L1 gid + F-MOC spec1–7 + 受限 planner**：FastAPI 壳 + `/api/ask` + `/api/asof` + `/api/sessions/*` + 时间门 + 问题输入 + 证据抽屉；`cases/l1.json` 注册 29 组，`web/datasets.py` 合并 F-MOC；支持 `ok/partial/insufficient/refused/unsupported`。顶部 direct-ask 可从问题解析 `L1-xx`/`specN` 与 `t=0.8`/`在 80% 时`，响应带 `resolved`；问题没写 t 时默认 `t=1.0` 全寿命回顾，滑杆只作面板提问的 fallback。`/api/asof` 覆盖 53 组（29 个 L1 + 24 个 main）查询时刻之前的前缀状态，不返回 `t85`；L1 的 hit 轴全部是 1 s：C3/C4 15 组来自 raw `.DTA`，C1/C2 14 组来自 raw `.pridb`；C1/C2 的 cycle 是 C1 FBG 块锚 / C2 DFOS 段锚映射，不是逐秒载荷；C3/C4 的 cycle 用名义频率，L1-30/34 标 `nominal-unverified`，L1-31/36 标 `nominal-low`；`main-016&life=1` 追加 23 组留一的纯 Bayes 寿命分数，明确不是 RUL；主样本看板 `?ds=main&gid=016&assistant=1` 已接“当前时刻状态” |
+| `web/session.py` | **53 组在线会话**：有前缀的 L1 29 组和 main 24 组；append-only 批量喂帧、`/advance` 从已建前缀补帧、暂停/恢复/重置、SSE、当前状态问答；热路径不调用 LLM，不返回 `t85`/`t50`/RUL；主看板播放已接会话；F-MOC 无前缀，不开放 |
 | 调研语料 | 已并入 `survey/`：54 篇、1,154 页 |
 | F-MOC 接入 | 7 个 `.pridb`；`t85_full` 58.8–84.4%，`t85_dic` 81.4–86.2%（DIC 末帧为 test_end 下界）；已接 claim/API，`spec2` 返回 `partial`；非 L1 口径，见 `docs/fmoc_initial.md` |
 
-诚实的说法：**这是一个 raw-only 的 SHM 工具层 + claim–evidence 校验器 + 受限 planner；29 个 L1 gid 已注册，F-MOC spec1–7 已接入；已有一个 AE+PZT 的两步 workflow、一个不猜试件的 direct-ask 入口、29 个 L1 + 24 个 main 的 as-of 快照；L1-13 已从 raw 重建因果 1 s 前缀，并有一个 append-only 在线会话原型，但会话只支持 L1-13，其他组仍是快照/块级；main-016 的纯 Bayes 寿命分数已接主样本看板，但看板融合进度与在线纯 Bayes 是两个估计器，必须分开读；L2/RUL 未接，短试验（L1-30/34/36）的帧宽口径仍需在看板与 claim 间对齐。**
+诚实的说法：**这是一个 raw-only 的 SHM 工具层 + claim–evidence 校验器 + 受限 planner；29 个 L1 gid 已注册，F-MOC spec1–7 已接入；已有一个 AE+PZT 的两步 workflow、一个不猜试件的 direct-ask 入口、29 个 L1 + 24 个 main 的 as-of 快照；L1 的 hit 轴全部是 1 s，C3/C4 从 raw `.DTA` 重建、C1/C2 从 raw `.pridb` 分箱，但 C1/C2 的 cycle 是 campaign anchor 映射，C3/C4 的 cycle 是名义频率重建；main 是 0.1 s 窗；有前缀的 53 组已接入 append-only 在线会话和主看板播放，但会话不是原始 DTA 流式解析；main-016 的纯 Bayes 寿命分数已接主样本看板，但看板融合进度与在线纯 Bayes 是两个估计器，必须分开读；L2/RUL 未接，短试验（L1-30/34/36）的帧宽口径仍需在看板与 claim 间对齐。**
 
 ## 1. 目录
 
@@ -114,8 +114,8 @@ aircraft/
 - [ ] claim ↔ 图联动：`scope.lifetime_min/max` 高亮曲线段；点曲线段弹出 `tool_call → 文件 → 参数 → 重算值`。
 - [ ] “就当前时刻提问”：游标处一键把 `{gid, t}` 送进对话。
 - [x] 顶部 direct-ask：问题显式写 `L1-xx`/`specN` 才切试件，没写用当前看板，多个/未知 gid 拒答；`t=0.8`/`在 80% 时` 覆盖 t，未写默认 `t=1.0` 全寿命回顾；响应带 `resolved.gid/t/source`。
-- [x] 29 L1 + 24 main as-of 前缀：`tools/build_prefix.py` 按帧/块/C2 anchor 生成 29 组，`tools/build_prefix_main.py` 生成 24 组；`/api/asof` 扫描 `prefix/` 动态注册，只取查询 cycle 之前的行，`contains_future=false`，不返回 `t85/n_f`；C3/C4 15 组已由 `tools/build_prefix_1s.py --all` 从 raw `.DTA` 重建为稠密 1 s 网格，L1-30/34 的 cycle 标 `nominal-unverified`，L1-31/36 标 `nominal-low`；C1 块级、C2 500-cycle 块级、main 0.1 s/行（016 AE 记录段只到 3144.1 s）；53/53 API 中点查询与未来截断检查通过，C3/C4 15 组 1 s 前缀另做 15/15 截断检查。`main-016&life=1` 另有 23 组留一纯 Bayes 寿命分数，cycle 10000 点估计 51.94%、90% 区间 30.09–80.88%，不是 RUL。
-- [x] L1-13 append-only 在线会话：`web/session.py` + `/api/sessions/*`，批量喂帧、暂停/恢复/重置、SSE、就当前状态提问；热路径不调用 LLM，不返回 `t85/t50/RUL`；整批先校验再写入；6/6 测试。仍只支持 L1-13，客户端需自己切帧，服务端不做 `DTA` 解析。
+- [x] 29 L1 + 24 main as-of 前缀：`tools/build_prefix.py` 按帧/块/C2 anchor 生成 29 组，`tools/build_prefix_main.py` 生成 24 组；`/api/asof` 扫描 `prefix/` 动态注册，只取查询 cycle 之前的行，`contains_future=false`，不返回 `t85/n_f`；C3/C4 15 组已由 `tools/build_prefix_1s.py --all` 从 raw `.DTA` 重建为稠密 1 s 网格，L1-30/34 的 cycle 标 `nominal-unverified`，L1-31/36 标 `nominal-low`；C1/C2 14 组由 `--c1c2` 从 raw `.pridb` 重建为 1 s hits，cycle 走 C1 FBG 块锚 / C2 DFOS 段锚；main 0.1 s/行（016 AE 记录段只到 3144.1 s）；53/53 API 中点查询通过，未来截断检查覆盖 C3/C4 15/15、C1/C2 14/14、main-016。`main-016&life=1` 另有 23 组留一纯 Bayes 寿命分数，cycle 10000 点估计 51.94%、90% 区间 30.09–80.88%，不是 RUL。
+- [x] 53 组 append-only 在线会话：`web/session.py` + `/api/sessions/*`，支持有前缀的 L1 29 组和 main 24 组；批量喂帧、`/advance` 从已建前缀补帧、暂停/恢复/重置、SSE、就当前状态提问；热路径不调用 LLM，不返回 `t85/t50/RUL`；整批先校验再写入。主看板播放已接会话。仍未做原始 DTA 流式解析。
 - [ ] RUL 区间带：point + lo/hi + 覆盖/宽度；单独卡片，不与 t85 同轴。
 - [ ] 报告导出 PDF/JSON。
 

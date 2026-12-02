@@ -122,6 +122,10 @@ class FramesBody(BaseModel):
     frames: list[FrameIn] = Field(min_length=1, max_length=5000)
 
 
+class AdvanceBody(BaseModel):
+    cycle: float = Field(ge=0.0)
+
+
 class SessionAsk(BaseModel):
     question: str = Field(default="", max_length=500)
 
@@ -498,6 +502,15 @@ def ingest_frames(session_id: str, body: FramesBody) -> dict:
     s = _session_or_404(session_id)
     try:
         return s.ingest([f.model_dump() for f in body.frames])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.post("/api/sessions/{session_id}/advance")
+def advance_session(session_id: str, body: AdvanceBody) -> dict:
+    s = _session_or_404(session_id)
+    try:
+        return s.advance_to(body.cycle)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 

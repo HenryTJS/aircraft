@@ -16,18 +16,28 @@ from typing import Any
 
 import numpy as np
 
+from web import asof
+
 
 @dataclass
 class Session:
     gid: str
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     created_at: float = field(default_factory=time.time)
+    dataset: str = ""
+    resolution: str = ""
+    source: str = ""
+    cycle_quality: str = ""
+    cycle_note: str = ""
+    kind: str = "hits"
     paused: bool = False
     last_cycle: float | None = None
     cum_hits: float = 0.0
+    cum_energy: float = 0.0
     n_frames: int = 0
     last_hits: float = 0.0
     last_energy: float = 0.0
+    last_ce_log: float | None = None
     pzt: dict[str, float] | None = None
     recent_hits: deque[float] = field(default_factory=lambda: deque(maxlen=30))
     events: "deque[dict[str, Any]]" = field(default_factory=lambda: deque(maxlen=2000))
@@ -55,10 +65,17 @@ class Session:
         return {
             "session": self.session_id,
             "gid": self.gid,
+            "dataset": self.dataset,
+            "resolution": self.resolution,
+            "source": self.source,
+            "cycle_quality": self.cycle_quality,
+            "cycle_note": self.cycle_note,
+            "kind": self.kind,
             "paused": self.paused,
             "asof": {
                 "cycle": self.last_cycle,
                 "cum_hits": self.cum_hits,
+                "cum_energy": self.cum_energy,
                 "n_frames": self.n_frames,
             },
             "state": {
@@ -66,6 +83,7 @@ class Session:
                 "hit_rate_h": rate,
                 "recent_median_rate_h": recent_med,
                 "last_energy": self.last_energy,
+                "last_ce_log": self.last_ce_log,
                 "pzt": self.pzt,
                 "pzt_age_cycles": age,
             },
@@ -88,8 +106,9 @@ class Session:
         for f in frames:
             cycle = float(f["cycle"])
             hits = float(f["hits"])
-            if hits < 0:
-                raise ValueError("hits must be non-negative")
+            energy = float(f.get("energy") or 0.0)
+            if hits < 0 or energy < 0:
+                raise ValueError("hits and energy must be non-negative")
             if check_cycle is not None and cycle <= check_cycle:
                 raise ValueError(
                     "frames must be strictly increasing in cycle; "
@@ -106,7 +125,8 @@ class Session:
                 {
                     "cycle": cycle,
                     "hits": hits,
-                    "energy": float(f.get("energy") or 0.0),
+                    "energy": energy,
+                    "ce_log": f.get("ce_log"),
                     "pzt": pzt,
                 }
             )
@@ -127,7 +147,9 @@ class Session:
                 self.last_cycle = cycle
                 self.last_hits = hits
                 self.last_energy = f["energy"]
+                self.last_ce_log = f.get("ce_log")
                 self.cum_hits += hits
+                self.cum_energy += f["energy"]
                 self.n_frames += 1
                 self.recent_hits.append(hits)
                 accepted += 1
@@ -159,9 +181,11 @@ class Session:
         with self.lock:
             self.last_cycle = None
             self.cum_hits = 0.0
+            self.cum_energy = 0.0
             self.n_frames = 0
             self.last_hits = 0.0
             self.last_energy = 0.0
+            self.last_ce_log = None
             self.pzt = None
             self.recent_hits.clear()
             self.events.clear()
@@ -174,6 +198,19 @@ class Session:
         with self.lock:
             self.paused = paused
             return self.snapshot()
+
+    def advance_to(self, cycle: float) -> dict[str, Any]:
+        """Append every prefix row in ``(last_cycle, cycle]``.
+
+        The session never asks the prefix for rows after the requested cycle.
+        At most one PZT state is attached per unchanged PZT index, so a long
+        catch-up does not emit thousands of duplicate pzt_update events.
+        """
+        rows = asof.frames_until(self.gid, float(cycle), self.last_cycle)
+        if not rows:
+            snap = self.snapshot()
+            return {"accepted": 0, **snap, "events": list(self.events)[-20:]}
+        return self.ingest(rows)
 
     def subscribe(self) -> "queue.Queue[dict[str, Any]]":
         import queue
@@ -191,14 +228,24 @@ class Session:
 
 SESSIONS: dict[str, Session] = {}
 SESSIONS_LOCK = threading.Lock()
-SUPPORTED = {"L1-13"}
+SUPPORTED = frozenset(asof.SUPPORTED)
 
 
 def create(gid: str = "L1-13") -> Session:
-    if gid not in SUPPORTED:
-        raise ValueError(f"session not supported for {gid}")
+    try:
+        meta = asof.describe(gid)
+    except KeyError:
+        raise ValueError(f"session not supported for {gid}") from None
     with SESSIONS_LOCK:
-        s = Session(gid=gid)
+        s = Session(
+            gid=meta["gid"],
+            dataset=meta["dataset"],
+            resolution=meta["resolution"],
+            source=meta["source"],
+            cycle_quality=meta["cycle_quality"],
+            cycle_note=meta["cycle_note"],
+            kind=meta["kind"],
+        )
         SESSIONS[s.session_id] = s
     return s
 
@@ -215,12 +262,20 @@ def answer(session: Session, question: str) -> dict[str, Any]:
     state = snap["state"]
     st = state["pzt"]
     cycle = snap["asof"]["cycle"]
-    parts = [
-        "当前 cycle 尚未开始" if cycle is None else f"当前 cycle {cycle:.2f}",
-        f"累计 hits {snap['asof']['cum_hits']:.0f}",
-        f"本帧 hits {state['last_hits']:.0f}",
-        f"速率 {state['hit_rate_h']:.0f}/h",
-    ]
+    parts = ["当前 cycle 尚未开始" if cycle is None else f"当前 cycle {cycle:.2f}"]
+    if session.kind == "energy":
+        parts.extend([
+            f"累计能量 {snap['asof']['cum_energy']:.2f}",
+            f"本窗能量 {state['last_energy']:.2f}",
+        ])
+        if state.get("last_ce_log") is not None:
+            parts.append(f"CElog {state['last_ce_log']:.2f}")
+    else:
+        parts.extend([
+            f"累计 hits {snap['asof']['cum_hits']:.0f}",
+            f"本帧 hits {state['last_hits']:.0f}",
+            f"速率 {state['hit_rate_h']:.0f}/h",
+        ])
     if st is None:
         parts.append("尚无 PZT 状态")
     else:

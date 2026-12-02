@@ -26,8 +26,9 @@
   bottom: 22px;
   transform: translateX(-50%);
   z-index: 9998;
-  width: min(560px, calc(100vw - 32px));
+  width: min(760px, calc(100vw - 32px));
   display: flex;
+  align-items: center;
   gap: 6px;
   padding: 5px;
   border: 1px solid #234457;
@@ -47,6 +48,19 @@
   font-size: 12px;
 }
 #shm-direct-q::placeholder { color: #5d7888; }
+.cp-session {
+  flex: 0 0 auto;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-left: 1px solid #234457;
+  color: #7f9cac;
+  font-size: 10px;
+}
+.cp-session.ok { color: #72e3bd; }
+.cp-session.error { color: #ff8a80; }
 #shm-direct-ask {
   border: 1px solid #1c7a63;
   border-radius: 999px;
