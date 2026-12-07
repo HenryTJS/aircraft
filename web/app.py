@@ -621,11 +621,6 @@ def index() -> HTMLResponse:
     return HTMLResponse(html)
 
 
-@app.get("/alignment.html")
-def alignment() -> FileResponse:
-    return FileResponse(DASHBOARD / "alignment.html")
-
-
 app.mount("/assets", StaticFiles(directory=DASHBOARD / "assets"), name="assets")
 app.mount("/data", StaticFiles(directory=DASHBOARD / "data"), name="data")
 app.mount("/static", StaticFiles(directory=WEB / "static"), name="static")

@@ -97,7 +97,7 @@ aircraft/
 
 ### P2 Dashboard 合并（第 4–8 周，可与 P1 并行）
 
-- [x] `dashboard/`（`index.html` / `alignment.html` / `assets/` / `data/`）迁入 `aircraft`；生成器留在 `shm`，通过 `AIRCRAFT_ROOT` 写回，不 fork。
+- [x] `dashboard/`（`index.html` / `assets/` / `data/`）迁入 `aircraft`；生成器留在 `shm`，通过 `AIRCRAFT_ROOT` 写回，不 fork。
 - [x] 最小垂直切片：`web/app.py` 开 L1-06，FastAPI 壳 + `/api/ask` + URL 深链 + 回顾性时间门 + 证据抽屉；不新做页面。
 - [x] 29 个 L1 gid 注册：`cases/l1.json` + `web/datasets.py`，按 raw 资产给每个 gid 配 `metric/fbg/dfos/pzt/conflict/workflow`；`/api/ask` 返回 `ok/partial/insufficient/refused/unsupported`，前端按 claim 状态渲染。短 C4 组 L1-30/34/36 用 60/30/60 s 帧，L1-36 raw 84.84% 与看板 84.70% 差 0.14 pp，已在状态表标注。
 - [x] F-MOC 扩展：`spec1–spec7` 走 `skills/fmoc`，AE hits 时间轴 t85 可签；DIC 末帧不确定时 `t85_dic_pct` 只标 insufficient；`spec2` 返回 `partial`。
