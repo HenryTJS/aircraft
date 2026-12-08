@@ -174,7 +174,7 @@ conda run --no-capture-output -n xjtushm python -m unittest web.tests.test_asof 
 - 53/53 前缀通过 API 中点查询，全部 `status=ok`，无 `t85_pct`/`n_f`，`contains_future=false`。
 - 未来截断检查：C3/C4 15/15、C1/C2 14/14、main-016 通过；其余 main 组走同一前缀生成逻辑，未逐个做截断检查。
 - `web.tests.test_asof` 21/21 通过；新增 C1/C2 14 组 1 s 注册、API 断言和未来不变性测试。
-- 全量 112/112 通过，225.523 s；as-of 套件 21/21。
+- 全量 119/119 通过，420.163 s；as-of 套件 21/21。
 - 浏览器：L1-13 与 main-016 点“当前时刻状态”均返回前缀状态；main-016 追加寿命分数和区间。前端按钮已对所有已注册 gid 放开，不再只认 L1-13 与 main-016；C1/C2 返回 `frame-1s` 的 hits，main 其余组显示窗级能量，只有 main-016 带寿命分数。
 
 ## 边界

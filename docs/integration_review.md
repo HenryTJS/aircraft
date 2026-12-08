@@ -123,7 +123,7 @@ L1-36 的差异来自 43 帧 vs canonical 42 帧的边界取法。看板仍显�
 - `web.tests.test_asof`：21/21（含 C3/C4 15 组、C1/C2 14 组 1 s 注册、API 断言与未来不变性）
 - `web.tests.test_session`：13/13（append-only 在线会话，含重复 cycle 合并、C1/C2 前缀推进、L1-13/L1-25 raw DTA、main-016 raw CSV）
 - `web.tests.test_source`：4/4（raw `.DTA` 前 600 帧 parity、limit 不丢边界 hit、follow 保持打开、main CSV 前 600 行 parity）
-- 本轮定向 15/15 通过，约 1.2 s；完整套件在 `test_api` 的长 PZT 用例处中止，未完成全量，不能写成全量通过。
+- 全量 119/119 通过，420.163 s，包含 test_api 的长 PZT 用例、main raw CSV、C3/C4 多卷 raw、首页通用入口和 alignment 删除后的 404 检查。
 
 浏览器点击验证：
 
@@ -132,6 +132,10 @@ L1-36 的差异来自 43 帧 vs canonical 42 帧的边界取法。看板仍显�
 - L1-06 PZT：`不签发 · 0 failed / 9 checks`，t85=100 删失，明确写“不签发点估计”。
 - L1-03 conflict：`部分签发 · 0 failed / 21 checks`，5 条 claim，答案明确“不能给出四个可比的 t85”。
 - direct-ask：从 L1-06 页面输入 L1-13 workflow 问题，自动切 gid，`已核验通过 · 0 failed / 20 checks`；再输入“在 80% 时”问题，时间门拒答，无 graph。
+- 通用入口：根路径显示数据与试件选择，不再默认进入 L1-06；选择 C3 和 L1-13 后看板切到 L1-13，URL 为 `?ds=c3&gid=L1-13&t=1.000&assistant=1`。
+- main raw：`?ds=main&gid=016&assistant=1` 点 raw 增量，600 行后 cycle 299.5、累计能量 823,594.72、CElog 4331.6。
+- L1-25 raw：600 行后 cycle 675.6、累计 hits 22,605，显示 hits 而不是能量。
+- `/alignment.html` 返回 404，首页无 alignment 或“跨机构对齐”文本。
 
 ### 2.10 29 L1 + 24 main as-of 前缀
 

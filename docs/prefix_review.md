@@ -48,7 +48,7 @@ conda run --no-capture-output -n xjtushm python tools/build_prefix_registry.py
 6. **C1 轴**：C1 用 raw `.pridb` 1 s hits；cycle 用 FBG 块锚 `_cycle_of` 映射；`resolution="frame-1s"`、`cycle_quality="anchor"`。
 7. **main 轴**：main 包时间轴是秒，`cycle=t_s*5`；看板 `SHM_CURRENT()` 对 main 显式乘 5，避免把 5000 秒当 5000 cycle。
 8. **C3/C4 15 组 1 s 频率**：`cases/l1.json` 的名义频率，`cycle` 不再用全寿命 `n_f` 反解；首个 FBG burst 之前及长停录段用当前秒 AE 活动/静默判据。末端 cycle 只作一致性校验；L1-30/34 标 `nominal-unverified`，L1-31/36 标 `nominal-low`。响应带 `cycle_source`、`f_hz_source`、`f_nominal_hz`、`cycle_quality`。
-9. **测试**：`web.tests.test_asof` 21/21；全量 112/112，225.523 s。
+9. **测试**：`web.tests.test_asof` 21/21；全量 119/119，420.163 s。
 
 ## 三、未证实与边界
 
