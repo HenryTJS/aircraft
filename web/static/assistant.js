@@ -623,6 +623,7 @@
         '</div>' +
         '<button id="shm-home-enter">进入看板</button>' +
         '<button id="shm-home-skip" class="home-skip">不预选，浏览全部数据</button>' +
+        '<a id="shm-home-live" class="home-live" href="?ds=c3&gid=L1-13&live=1">进入 L1-13 在线监测</a>' +
         '<div class="home-foot">离线复评与在线监测共用同一页面；AI 证据助手按需展开。</div>' +
       '</div>';
     document.body.appendChild(box);

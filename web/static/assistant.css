@@ -214,4 +214,6 @@
 #shm-home select{background:#0a2029;border:1px solid #236276;border-radius:9px;color:#d9f6ff;padding:10px;font-size:13px}
 #shm-home button{width:100%;border:0;border-radius:9px;background:#18b894;color:#03110d;font-weight:700;padding:12px;font-size:14px;cursor:pointer;margin-top:8px}
 #shm-home .home-skip{background:#102f3a;color:#9fc7cf;font-weight:500}
+#shm-home .home-live{display:block;margin-top:10px;padding:10px;border:1px solid #1d5a6a;border-radius:9px;color:#7fe6cc;text-align:center;text-decoration:none;font-size:12px}
+#shm-home .home-live:hover{border-color:#18b894}
 #shm-home .home-foot{margin-top:16px;font-size:11px;color:#6e969f;line-height:1.5}

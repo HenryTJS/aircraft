@@ -71,6 +71,20 @@ raw 源默认 `follow=True`：到 EOF 时保持文件句柄和当前秒，不关
 
 前端 `raw 增量` 按钮对 L1 C3/C4 15 组和 main 24 组显示：第一次点击创建 raw 会话，之后每次点击拉 600 行并刷新当前 cycle、累计 hits 或能量；不会自动定时拉取。C1/C2 的 `.pridb` 不走这条路径。
 
+## 页面级在线监测
+
+`web/static/live.js` 提供 L1-13 的独立在线页，入口为：
+
+```text
+/?ds=c3&gid=L1-13&live=1
+```
+
+页面隐藏回放主图、播放控制条和助手，只保留顶栏状态与在线面板。打开后自动创建 `source=raw` 会话，随后每秒递归 `POST /api/sessions/{id}/source`，默认 `frames=1`；1×/10×/60× 只改变每次拉取的秒数，不改变服务端“从当前偏移继续读”的语义。
+
+显示项为当前 cycle、本秒 hits、累计 hits、hit rate 和最近 180 批的 sparkline。暂停/继续/复位调对应会话接口；复位时用 generation guard 丢弃在途旧响应，避免旧帧写回复位后的会话。
+
+页面不返回 `t85`、`t50`、`n_f`、剩余寿命或全寿命总 hits。footer 固定写 `cycle = 秒 × 1.126 Hz`，提示这不是载荷感知 cycle，也不是编码器实测。当前只支持 L1-13 的 AE hit，不含 PZT/FBG，也不代表整块看板实时化。
+
 ## 状态
 
 ```json

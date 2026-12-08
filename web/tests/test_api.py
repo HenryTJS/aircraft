@@ -331,6 +331,10 @@ class TestAssistantAPI(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("/static/assistant.js", r.text)
         self.assertIn("/static/assistant.css", r.text)
+        self.assertIn("/static/live.js", r.text)
+        self.assertIn("/static/live.css", r.text)
+        self.assertEqual(self.client.get("/static/live.js").status_code, 200)
+        self.assertEqual(self.client.get("/static/live.css").status_code, 200)
 
     def test_legacy_index_does_not_404(self):
         r = self.client.get("/data/index.js")

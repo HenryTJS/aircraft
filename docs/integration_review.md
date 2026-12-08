@@ -163,6 +163,16 @@ C3/C4 15 组都有真 1 s 前缀 `prefix/<gid>_1s.npz`：从 raw `.DTA` 的 1 s 
 
 C1/C2 14 组也有 raw `.pridb` 1 s 前缀：1 s hit 是直接分箱，cycle 是 C1 FBG 块锚 / C2 DFOS 段锚的时间映射，先 clip 到 `n_f` 再单调化。C1 的 FBG 块锚不按 `n_f` 归一；C2 的 DFOS 段锚用 `n_f` 做段归一化，因此 C2 的 cycle 不是严格因果轴。`/api/asof` 优先读 1 s 文件，响应 `resolution="frame-1s"`、`cycle_source`、`f_hz_source`、`cycle_quality`，仍不返回 `t85`。C1/C2 的 cycle 不是逐秒连续载荷或编码器实测；不能把 `frame-1s` 读成 cycle 也逐秒实测。
 
+### 2.12 L1-13 页面级在线监测
+
+`?ds=c3&gid=L1-13&live=1` 由 `web/static/live.js` 接管页面，隐藏回放主图、控制条和助手，自动创建 `source=raw` 会话，每秒调用 `/source` 读 1 s hit。页面显示 cycle、本秒 hits、累计 hits、rate 和最近批次，不显示 `t85`、`t50`、`n_f` 或剩余寿命。
+
+1×/10×/60× 只改变每次拉取的秒数，不改变 raw 会话“从当前偏移继续读”的语义。暂停、继续、复位均有 generation guard，旧请求返回时不会写回新状态。页面只支持 L1-13，只读 AE hit，不含 PZT/FBG；它把“在线”落在页面主视图，但不等于整块看板、离线 claim 或 RUL 都实时化。
+
+浏览器实测 1× 8 秒为 9.0 cycle，60× 4 秒增长约 270 cycle，暂停 2 秒增量为 0，继续 3 秒增长约 135 cycle，复位后重新前进；暂停复位后 cycle 为 0。顶栏显示“在线”或“在线暂停”，不是“已暂停”。截图在 `docs/evidence/live_page.png`。
+
+本轮 live 改动用 70 项非 API 回归、21 项 asof、API 首页资源断言和上述浏览器点击验收；完整 API 套件在当前机器上再次被 L1-03 原始扫描拖慢，没有把 live 前的 119 项基线当成 live 后的重跑结果。
+
 ## 3. 未证实与边界
 
 以下内容不能从本轮测试推出：
@@ -197,6 +207,8 @@ C1/C2 14 组也有 raw `.pridb` 1 s 前缀：1 s hit 是直接分箱，cycle 是
 25. **C3/C4 15 组已有 raw `.DTA` 增量会话**。`web/source.py::RawDtaSource` 从 `E:/l1/<gid>/AE/*.DTA` 当前文件偏移继续读，按 1 s 汇总 hit；多卷按文件名顺序和各自采集起始时刻拼接；`Session.advance_raw()` 接现有 append-only 会话；`POST /api/sessions/{id}/source` 每次最多拉 600 行。L1-13 前 600 帧的 cycle/hits 与 `prefix/L1-13_1s.npz` 前 600 行逐项一致，全文件合计 10,485,872 hits；L1-25 前 600 帧也与 `prefix/L1-25_1s.npz` 一致。它仍是**轮询 tail**，不是按文件增长自动监视的后台线程；`follow=True` 只在 EOF 保持句柄和当前秒，下一次 `/source` 轮询继续读，完整追加消息可被拾取，不完整消息可能读不到。raw 的 cycle 是 `elapsed_seconds * 名义频率`，不是 load-aware prefix cycle，也不是编码器实测。前端 `raw 增量` 按钮对 C3/C4 15 组可见，每次点击拉 600 行，不是自动定时器；raw 会话没有 PZT。不要把 raw 的时间近似 cycle 与看板前缀 cycle 当成同一条轴。
 
 26. **main 24 组已有 raw CSV 增量会话**。`web/source.py::RawCsvSource` 从 `E:/main/<gid>/<gid>声发射.csv` 当前行继续读，只取 `SpectralEnergy`；每行 0.1 s，`cycle = row_index * 0.1 * 5`，返回 `resolution="window-0.1s-raw"`、`kind="energy"`、`axis="time-approx-cycle"`、`cycle_quality="raw-window-nominal"`；`ce_log` 是 `log1p` 的增量累积。016 前 600 行的 cycle/energy 与 `prefix/main-016.npz` 逐项一致；L1-25 的 raw DTA 仍是另一条路径。它同样是轮询 tail，不是后台文件监视；main 的 5 Hz 是名义频率，不是编码器；C1/C2 `.pridb` 不走这条路径。前端 `raw 增量` 按钮对 main 24 组可见，能量卡显示累计能量/本窗能量/CElog，不再显示 hits。
+
+27. **L1-13 在线页不是全系统实时化**。`?live=1` 只隐藏回放主图并显示 AE hit 流，仍只覆盖 L1-13；PZT/FBG 不走这条流，C3/C4 其余 14 组、C1/C2、main 没有页面级在线页；`cycle` 是秒数乘 1.126 Hz 的时间近似，不是载荷感知 cycle 或编码器。页面不返回 `t85/t50/n_f`，也不能把在线 hit 状态倒推成离线 claim。1×/10×/60× 是拉取速度，不是服务端采样时钟；源文件是历史 DTA，不是正在进行的试验。
 
 ## 结论
 

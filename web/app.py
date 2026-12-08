@@ -613,10 +613,20 @@ def index() -> HTMLResponse:
             "</head>",
             '<link rel="stylesheet" href="/static/assistant.css">\n</head>',
         )
+    if "live.css" not in html:
+        html = html.replace(
+            "</head>",
+            '<link rel="stylesheet" href="/static/live.css">\n</head>',
+        )
     if "assistant.js" not in html:
         html = html.replace(
             "</body>",
             '<script src="/static/assistant.js"></script>\n</body>',
+        )
+    if "live.js" not in html:
+        html = html.replace(
+            "</body>",
+            '<script src="/static/live.js"></script>\n</body>',
         )
     return HTMLResponse(html)
 

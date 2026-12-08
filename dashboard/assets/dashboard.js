@@ -1062,6 +1062,13 @@
     if (el.hPZn) el.hPZn.textContent = pz ? String(pz.n_states || pz.life.length) : '0';
 
     var st = el.sysState;
+    if (document.body.classList.contains('shm-live-on')) {
+      var liveState = window.SHM_LIVE_STATE;
+      var livePaused = liveState && !liveState.running;
+      st.className = 'sys-state ' + (livePaused ? 'pause' : 'run');
+      el.sysStateText.textContent = livePaused ? '在线暂停' : '在线';
+      return;
+    }
     st.className = 'sys-state' + (lv >= 2 ? ' alarm' : (S.playing ? ' run' : (S.frame > 0 ? ' pause' : '')));
     el.sysStateText.textContent = lv >= 2 && S.playing ? LV_NAMES[lv] + '报警'
       : (S.playing ? '监测中' : (S.frame > 0 ? '已暂停' : '待机'));
